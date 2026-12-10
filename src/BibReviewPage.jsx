@@ -279,7 +279,10 @@ export default function BibReviewPage({ events }) {
       const fullText = passes.map((result, index) => '--- OCR pass ' + (index + 1) + ' ---\n' + (result.data.text || '')).join('\n\n');
       setOcrText(fullText);
 
-      const allCandidates = passes.flatMap(result => [\n        ...makeOcrCandidates(result.data.words || []),\n        ...makeTextFragmentCandidates(result.data.text || '')\n      ]);
+      const allCandidates = passes.flatMap(result => [
+        ...makeOcrCandidates(result.data.words || []),
+        ...makeTextFragmentCandidates(result.data.text || '')
+      ]);
       const candidates = new Map();
       let partialCount = 0;
       for (const word of allCandidates) {
