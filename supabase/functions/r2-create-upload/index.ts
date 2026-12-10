@@ -64,7 +64,7 @@ Deno.serve(async (req) => {
     if (!eventId || !batchId || !fileName || !contentType || !Number.isFinite(fileSize)) {
       return json(400, { error: "Event, batch, filename, content type, and file size are required." });
     }
-    if (!contentType.startsWith("image/")) return json(415, { error: "Only image files can be uploaded." });
+    const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif"]);\n    if (!allowedTypes.has(contentType.toLowerCase())) return json(415, { error: "Use a JPEG, PNG, WebP, HEIC, HEIF, AVIF, or GIF photo." });
     if (fileSize <= 0 || fileSize > 20 * 1024 * 1024) {
       return json(413, { error: "Each photo must be smaller than or equal to 20 MB." });
     }
