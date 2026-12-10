@@ -327,8 +327,10 @@ function App() {
             <label className="field">Unit<select value={category.unit} onChange={e => updateSelectedCategoryField(category.id, 'unit', e.target.value)}><option>KM</option><option>Mile</option><option>Other</option></select></label>
             <label className="field">Prefix<select value={category.prefix} onChange={e => updateSelectedCategoryField(category.id, 'prefix', e.target.value)}>{'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(letter => <option key={letter}>{letter}</option>)}</select></label>
             <label className="field pattern-field">BIB pattern<input value={category.pattern} onChange={e => updateSelectedCategoryField(category.id, 'pattern', e.target.value)} placeholder="e.g. A[0-9]{4}" /></label>
-            <button type="button" className="outline-btn" disabled={categoryBusy} onClick={() => saveSelectedCategory(category)}>Save</button>
-            <button type="button" className="remove-btn" disabled={categoryBusy} onClick={() => deleteSelectedCategory(category)} aria-label="Delete category" title="Delete category">×</button>
+            <div className="category-actions">
+              <button type="button" className="outline-btn category-save-btn" disabled={categoryBusy} onClick={() => saveSelectedCategory(category)}>{categoryBusy ? 'Saving…' : 'Save changes'}</button>
+              <button type="button" className="delete-category-btn" disabled={categoryBusy} onClick={() => deleteSelectedCategory(category)}>Delete category</button>
+            </div>
           </div>)}</div> : <div className="empty-state">No race categories have been added to this event.</div>}
           <form className="category-list" onSubmit={addSelectedCategory}>
             <div className="category-head"><div><h3>Add a category</h3><p>Distance, unit, prefix, and BIB pattern are configurable.</p></div></div>
