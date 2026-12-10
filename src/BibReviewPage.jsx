@@ -10,24 +10,89 @@ function matchesOrganizerRule(value, category) {
   const pattern = String(category.pattern || '').trim();
   if (pattern) {
     try {
-      const regex = new RegExp(pattern, 'i');
-      regex.lastIndex = 0;
-      return regex.test(candidate);
+      return new RegExp('^(?:' + pattern + ')$', 'i').test(candidate);
     } catch {
       return false;
     }
   }
   const prefix = String(category.prefix || '').trim().toUpperCase();
   return Boolean(prefix && candidate.startsWith(prefix) &&
-    candidate.length > prefix.length && /\d/.test(candidate));
+    candidate.length > prefix.length && /\\d/.test(candidate));
 }
 
 function cleanOcrToken(value) {
   return String(value || '')
     .toUpperCase()
-    .replace(/^[^A-Z0-9]+|[^A-Z0-9-]+$/g, '')
     .replace(/[|]/g, 'I')
+    .replace(/[^A-Z0-9]/g, '')
     .trim();
+}
+
+function makeOcrCandidates(words) {
+  const usable = (words || []).map(word => ({
+    value: cleanOcrToken(word.text),
+    confidence: Math.max(0, Math.min(1, Number(word.confidence || 0) / 100)),
+    bbox: word.bbox || null
+  })).filter(word => word.value);
+
+  const candidates = [...usable];
+
+  // Join nearby OCR words on the same line. This handles cases where a bib
+  // such as E35612 is read as separate pieces such as "E3" and "5612".
+  const positioned = usable.filter(word => word.bbox)
+    .sort((a, b) => {
+      const ay = (a.bbox.y0 + a.bbox.y1) / 2;
+      const by = (b.bbox.y0 + b.bbox.y1) / 2;
+      return ay - by || a.bbox.x0 - b.bbox.x0;
+    });
+
+  for (let i = 0; i < positioned.length; i += 1) {
+    let joined = positioned[i].value;
+    let confidence = positioned[i].confidence;
+    let previous = positioned[i];
+    for (let j = i + 1; j < Math.min(positioned.length, i + 4); j += 1) {
+      const next = positioned[j];
+      const previousHeight = Math.max(1, previous.bbox.y1 - previous.bbox.y0);
+      const nextHeight = Math.max(1, next.bbox.y1 - next.bbox.y0);
+      const sameLine = Math.abs(
+        (previous.bbox.y0 + previous.bbox.y1) / 2 -
+        (next.bbox.y0 + next.bbox.y1) / 2
+      ) <= Math.max(previousHeight, nextHeight) * 0.65;
+      const gap = next.bbox.x0 - previous.bbox.x1;
+      const closeEnough = gap >= -2 && gap <= Math.max(previousHeight, nextHeight) * 0.9;
+      if (!sameLine || !closeEnough) break;
+      joined += next.value;
+      confidence = Math.min(confidence, next.confidence);
+      candidates.push({ value: joined, confidence, bbox: null });
+      previous = next;
+    }
+  }
+  return candidates;
+}
+
+async function makeEnhancedImage(blob) {
+  const bitmap = await createImageBitmap(blob);
+  const scale = Math.min(2, Math.max(1, 1800 / Math.max(bitmap.width, bitmap.height)));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+
+  const image = context.getImageData(0, 0, canvas.width, canvas.height);
+  const pixels = image.data;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const gray = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+    const enhanced = Math.max(0, Math.min(255, (gray - 128) * 1.45 + 128));
+    pixels[i] = enhanced;
+    pixels[i + 1] = enhanced;
+    pixels[i + 2] = enhanced;
+  }
+  context.putImageData(image, 0, 0);
+  return await new Promise((resolve, reject) => {
+    canvas.toBlob(result => result ? resolve(result) : reject(new Error('Could not prepare the enhanced photo for OCR.')), 'image/png');
+  });
 }
 
 export default function BibReviewPage({ events }) {
@@ -57,7 +122,7 @@ export default function BibReviewPage({ events }) {
       supabase.from('event_photos')
         .select('id, event_id, original_filename, mime_type, processing_status, created_at')
         .eq('event_id', eventId)
-        .in('processing_status', ['pending', 'failed'])
+        .in('processing_status', ['pending', 'failed', 'needs_review'])
         .order('created_at', { ascending: true })
         .limit(PAGE_SIZE),
       supabase.from('photo_bib_numbers')
@@ -106,6 +171,9 @@ export default function BibReviewPage({ events }) {
       if (!response.ok) throw new Error('Photo download failed (' + response.status + ').');
       const photoBlob = await response.blob();
 
+      setProgress('Preparing enhanced photo for OCR…');
+      const enhancedBlob = await makeEnhancedImage(photoBlob);
+
       setProgress('Starting English OCR engine…');
       worker = await createWorker('eng', 1, {
         logger: info => {
@@ -114,17 +182,21 @@ export default function BibReviewPage({ events }) {
           }
         }
       });
-      await worker.setParameters({ tessedit_pageseg_mode: '11' });
-      const result = await worker.recognize(photoBlob);
-      const fullText = result.data.text || '';
-      setOcrText(fullText);
-      const words = (result.data.words || []).map(word => ({
-        value: cleanOcrToken(word.text),
-        confidence: Math.max(0, Math.min(1, Number(word.confidence || 0) / 100))
-      })).filter(word => word.value);
 
+      const passes = [];
+      for (const mode of ['11', '6']) {
+        await worker.setParameters({ tessedit_pageseg_mode: mode });
+        setProgress('OCR pass ' + (passes.length + 1) + ' of 2…');
+        const result = await worker.recognize(passes.length === 0 ? photoBlob : enhancedBlob);
+        passes.push(result);
+      }
+
+      const fullText = passes.map(result => result.data.text || '').filter(Boolean).join('\\n\\n--- Second OCR pass ---\\n\\n');
+      setOcrText(fullText);
+
+      const allCandidates = passes.flatMap(result => makeOcrCandidates(result.data.words || []));
       const candidates = new Map();
-      for (const word of words) {
+      for (const word of allCandidates) {
         const matchingCategories = categories.filter(category => matchesOrganizerRule(word.value, category));
         if (!matchingCategories.length) continue;
         const previous = candidates.get(word.value);
@@ -164,7 +236,7 @@ export default function BibReviewPage({ events }) {
 
       setMessage(rows.length
         ? 'OCR finished. ' + rows.length + ' BIB suggestion(s) saved as Needs Review. Please verify each one.'
-        : 'OCR finished, but no BIB number matched this event’s configured rules. Check the text below and review the photo manually.');
+        : 'OCR finished, but no BIB number matched this event’s configured rules. The photo remains in the review list; check the OCR text and review it manually.');
       await refresh();
     } catch (err) {
       await supabase.from('event_photos')
@@ -193,11 +265,11 @@ export default function BibReviewPage({ events }) {
         <button type="button" className="outline-btn" onClick={refresh} disabled={loading || Boolean(workingId)}>↻ Refresh</button>
       </div>
       <div className="storage-notice">
-        <strong>Private R2 photo access · English OCR</strong>
-        <p>Photos are read through a short-lived secure URL. BIB numbers are matched only against this event’s organizer-defined prefix or pattern. OCR never confirms a BIB automatically.</p>
+        <strong>Private R2 photo access · Enhanced multi-pass English OCR</strong>
+        <p>Photos are read through a short-lived secure URL. OCR runs two recognition passes, enhances image contrast, and joins nearby text fragments before matching this event’s organizer-defined rules. OCR never confirms a BIB automatically.</p>
       </div>
       <section className="panel bib-review-panel">
-        <div className="panel-heading"><div><h2>Choose an event</h2><p>Select an event to load photos waiting for OCR.</p></div></div>
+        <div className="panel-heading"><div><h2>Choose an event</h2><p>Select an event to load photos waiting for OCR or manual review.</p></div></div>
         <div className="bib-review-controls">
           <label className="field">Event
             <select value={eventId} onChange={e => { setEventId(e.target.value); setMessage(''); setError(''); setOcrText(''); }} disabled={Boolean(workingId)}>
@@ -205,7 +277,7 @@ export default function BibReviewPage({ events }) {
               {events.map(item => <option key={item.id} value={item.id}>{item.name} · {item.status}</option>)}
             </select>
           </label>
-          {selectedEvent && <div className="bib-review-stats"><span><strong>{pendingCount}</strong> photos waiting / retry</span><span><strong>{needsReviewCount}</strong> BIBs need review</span><span><strong>{categories.length}</strong> configured categories</span></div>}
+          {selectedEvent && <div className="bib-review-stats"><span><strong>{pendingCount}</strong> photos waiting / retry / review</span><span><strong>{needsReviewCount}</strong> BIBs need review</span><span><strong>{categories.length}</strong> configured categories</span></div>}
         </div>
         {categories.length > 0 && <div className="bib-rule-list">
           <strong>Active BIB rules</strong>
@@ -214,18 +286,18 @@ export default function BibReviewPage({ events }) {
         {error && <div className="import-error" role="alert">{error}</div>}
         {message && <div className="import-success" role="status">{message}</div>}
         {progress && <div className="import-success" role="status">{progress}</div>}
-        {!eventId ? <div className="empty-state">Choose an event to begin OCR processing.</div> : loading ? <div className="empty-state">Loading event photos…</div> : photos.length === 0 ? <div className="empty-state">No pending or failed photos found. Photos already processed are not shown here.</div> :
+        {!eventId ? <div className="empty-state">Choose an event to begin OCR processing.</div> : loading ? <div className="empty-state">Loading event photos…</div> : photos.length === 0 ? <div className="empty-state">No pending, failed, or review photos found.</div> :
           <div className="ocr-photo-list">
             {photos.map(photo => <div className="ocr-photo-row" key={photo.id}>
               <div className="ocr-photo-info"><strong>{photo.original_filename || 'Race photo'}</strong><span>Status: {photo.processing_status} · {new Date(photo.created_at).toLocaleString()}</span></div>
               <button type="button" className="primary-btn" onClick={() => processPhoto(photo)} disabled={Boolean(workingId) || !categories.length}>
-                {workingId === photo.id ? 'Processing…' : photo.processing_status === 'failed' ? 'Retry OCR' : 'Run OCR'}
+                {workingId === photo.id ? 'Processing…' : photo.processing_status === 'failed' ? 'Retry OCR' : photo.processing_status === 'needs_review' ? 'Run OCR Again' : 'Run OCR'}
               </button>
             </div>)}
           </div>}
       </section>
       {ocrText && <section className="panel ocr-result-panel">
-        <div className="panel-heading"><div><h2>OCR text result</h2><p>Raw text from the latest photo. Verify the actual photo before confirming a BIB.</p></div></div>
+        <div className="panel-heading"><div><h2>OCR text result</h2><p>Combined raw text from both OCR passes. Verify the actual photo before confirming a BIB.</p></div></div>
         <pre>{ocrText}</pre>
       </section>}
       {recognized.length > 0 && <section className="panel ocr-result-panel">
