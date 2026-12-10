@@ -30,14 +30,31 @@ function cleanOcrToken(value) {
 
 function makeTextFragmentCandidates(text) {
   const candidates = [];
-  for (const line of String(text || '').split(/\r?\n/)) {
-    const tokens = line.split(/\s+/).map(cleanOcrToken).filter(Boolean);
-    for (let i = 0; i < tokens.length - 1; i += 1) {
-      const first = tokens[i];
-      const second = tokens[i + 1];
-      if (/^[A-Z]{1,2}\d{1,4}$/.test(first) && /^\d{2,7}$/.test(second)) {
-        candidates.push({ value: first + second, confidence: 0.25, bbox: null });
+  // OCR can put fragments on separate lines or insert layout noise between them.
+  // Scan the complete pass rather than requiring both fragments on one line.
+  const tokens = String(text || '')
+    .split(/\s+/)
+    .map(cleanOcrToken)
+    .filter(Boolean);
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const first = tokens[i];
+    if (!/^[A-Z]{1,2}\d{1,4}$/.test(first)) continue;
+
+    // Check the next few OCR tokens for the remaining digits. This only creates
+    // an unconfirmed suggestion; the organizer must verify it manually.
+    for (let offset = 1; offset <= 3 && i + offset < tokens.length; offset += 1) {
+      const second = tokens[i + offset];
+      if (/^\d{2,7}$/.test(second)) {
+        candidates.push({
+          value: first + second,
+          confidence: 0.25,
+          bbox: null
+        });
+        break;
       }
+      // Stop if another likely BIB prefix appears before the digit fragment.
+      if (/^[A-Z]{1,2}\d{1,4}$/.test(second)) break;
     }
   }
   return candidates;
