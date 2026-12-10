@@ -83,6 +83,7 @@ function App() {
   const [categories, setCategories] = useState([{ name: '', distance: '', unit: 'KM', prefix: 'A', pattern: '' }]);
   const [notice, setNotice] = useState('');
   const [eventNotice, setEventNotice] = useState('');
+  const [publicLinkCopied, setPublicLinkCopied] = useState(false);
   const [supabaseStatus, setSupabaseStatus] = useState({ state: 'checking', message: 'Checking Supabase connection…' });
 
   useEffect(() => {
@@ -399,7 +400,16 @@ function App() {
           {eventNotice && <div className="notice modal-notice" role="status">{eventNotice}<button type="button" onClick={() => setEventNotice('')} aria-label="Dismiss">×</button></div>}
           {selectedEvent.status === 'Published' && selectedEvent.slug && <div className="public-share-panel">
             <div><strong>Public event page</strong><p>Share this link with runners and visitors.</p><a href={window.location.href.split('#')[0] + '#event/' + encodeURIComponent(selectedEvent.slug)} target="_blank" rel="noreferrer">{window.location.href.split('#')[0] + '#event/' + encodeURIComponent(selectedEvent.slug)}</a></div>
-            <button type="button" className="outline-btn" onClick={() => navigator.clipboard?.writeText(window.location.href.split('#')[0] + '#event/' + encodeURIComponent(selectedEvent.slug))}>Copy link</button>
+            <button type="button" className="outline-btn" onClick={async () => {
+              const publicUrl = window.location.href.split('#')[0] + '#event/' + encodeURIComponent(selectedEvent.slug);
+              try {
+                await navigator.clipboard.writeText(publicUrl);
+                setPublicLinkCopied(true);
+                window.setTimeout(() => setPublicLinkCopied(false), 2500);
+              } catch {
+                setEventNotice('Could not copy the link automatically. Please select and copy the URL above.');
+              }
+            }}>{publicLinkCopied ? '✓ Copied!' : 'Copy link'}</button>
           </div>}
           <div className="form-grid event-edit-grid">
             <label className="field full">Event name<input required value={selectedEvent.name} onChange={e => updateSelectedEventField('name', e.target.value)} /></label>
