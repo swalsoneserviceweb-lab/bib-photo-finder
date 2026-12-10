@@ -611,60 +611,148 @@ function PhotoImportsPage({ events }) {
   const [batches, setBatches] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
+  async function refreshBatches(id = eventId) {
+    if (!id) { setBatches([]); return; }
+    setLoading(true);
+    const { data, error: queryError } = await supabase
+      .from('photo_import_batches')
+      .select('id, event_id, source, status, total_files, imported_files, skipped_files, failed_files, created_at')
+      .eq('event_id', id)
+      .order('created_at', { ascending: false });
+    if (queryError) setError('Could not load import history: ' + queryError.message);
+    else setBatches(data || []);
+    setLoading(false);
+  }
+
   useEffect(() => {
-    if (!eventId) {
-      setBatches([]);
-      return;
-    }
-    let active = true;
-    async function loadBatches() {
-      setLoading(true);
-      setError('');
-      const { data, error: queryError } = await supabase
-        .from('photo_import_batches')
-        .select('id, event_id, source, status, total_files, imported_files, skipped_files, failed_files, created_at')
-        .eq('event_id', eventId)
-        .order('created_at', { ascending: false });
-      if (!active) return;
-      if (queryError) setError('Could not load import history: ' + queryError.message);
-      else setBatches(data || []);
-      setLoading(false);
-    }
-    loadBatches();
-    return () => { active = false; };
+    refreshBatches(eventId);
   }, [eventId]);
 
-  async function prepareBatch(event) {
+  function clearSelection() {
+    setFiles([]);
+    const picker = document.getElementById('photo-import-files');
+    if (picker) picker.value = '';
+  }
+
+  async function uploadSelectedFiles(event) {
     event.preventDefault();
     if (!eventId || !files.length || saving) return;
+    const selectedFiles = [...files];
+    const unsupported = selectedFiles.find(file => ![
+      'image/jpeg', 'image/png', 'image/webp', 'image/heic',
+      'image/heif', 'image/avif', 'image/gif'
+    ].includes((file.type || '').toLowerCase()));
+    if (unsupported) {
+      setError('Unsupported image type: ' + unsupported.name + '. Please choose JPEG, PNG, WebP, HEIC, HEIF, AVIF, or GIF files.');
+      return;
+    }
+    const oversized = selectedFiles.find(file => file.size <= 0 || file.size > 20 * 1024 * 1024);
+    if (oversized) {
+      setError(oversized.name + ' is empty or larger than the 20 MB per-photo limit.');
+      return;
+    }
+
     setSaving(true);
     setMessage('');
     setError('');
-    const { data, error: insertError } = await supabase
+    setProgress({ done: 0, total: selectedFiles.length });
+
+    const { data: batch, error: batchError } = await supabase
       .from('photo_import_batches')
       .insert({
         event_id: eventId,
         source: 'manual',
-        status: 'pending',
-        total_files: files.length,
+        status: 'processing',
+        total_files: selectedFiles.length,
         imported_files: 0,
         skipped_files: 0,
         failed_files: 0
       })
       .select('id, event_id, source, status, total_files, imported_files, skipped_files, failed_files, created_at')
       .single();
-    if (insertError) {
-      setError('Import batch could not be saved: ' + insertError.message);
-    } else {
-      setBatches(current => [data, ...current]);
-      setMessage('Import batch prepared and saved. The selected files have not been uploaded yet; connect Cloudflare R2 to start the actual photo transfer.');
-      setFiles([]);
-      const picker = document.getElementById('photo-import-files');
-      if (picker) picker.value = '';
+
+    if (batchError || !batch) {
+      setError('Import batch could not be created: ' + (batchError?.message || 'No batch was returned.'));
+      setSaving(false);
+      return;
     }
+
+    setBatches(current => [batch, ...current]);
+    let imported = 0;
+    let failed = 0;
+    const failureMessages = [];
+
+    for (let index = 0; index < selectedFiles.length; index += 1) {
+      const file = selectedFiles[index];
+      try {
+        const { data: signed, error: signError } = await supabase.functions.invoke('r2-create-upload', {
+          body: {
+            eventId,
+            batchId: batch.id,
+            fileName: file.name,
+            contentType: file.type,
+            fileSize: file.size
+          }
+        });
+        if (signError) throw new Error(signError.message || 'Could not prepare secure upload.');
+        if (!signed?.uploadUrl || !signed?.storageKey) {
+          throw new Error(signed?.error || 'The upload service did not return a secure upload URL.');
+        }
+
+        const uploadResponse = await fetch(signed.uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': file.type },
+          body: file
+        });
+        if (!uploadResponse.ok) {
+          throw new Error('Cloudflare R2 upload failed (' + uploadResponse.status + ').');
+        }
+
+        const { error: photoError } = await supabase.from('event_photos').insert({
+          event_id: eventId,
+          batch_id: batch.id,
+          storage_key: signed.storageKey,
+          original_filename: file.name,
+          mime_type: file.type,
+          file_size_bytes: file.size,
+          processing_status: 'pending'
+        });
+        if (photoError) throw new Error('Photo uploaded, but its database record could not be saved: ' + photoError.message);
+
+        imported += 1;
+      } catch (uploadError) {
+        failed += 1;
+        failureMessages.push(file.name + ': ' + (uploadError.message || 'Upload failed'));
+      }
+
+      setProgress({ done: index + 1, total: selectedFiles.length });
+      const { data: updatedBatch } = await supabase.from('photo_import_batches')
+        .update({
+          imported_files: imported,
+          failed_files: failed,
+          status: index === selectedFiles.length - 1 ? 'completed' : 'processing',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', batch.id)
+        .select('id, event_id, source, status, total_files, imported_files, skipped_files, failed_files, created_at')
+        .single();
+      if (updatedBatch) {
+        setBatches(current => current.map(item => item.id === batch.id ? updatedBatch : item));
+      }
+    }
+
+    clearSelection();
+    if (imported === selectedFiles.length) {
+      setMessage('✓ Successfully uploaded ' + imported + ' photo(s) to your BIB Photo Finder Cloudflare R2 bucket.');
+    } else {
+      setMessage('Upload finished: ' + imported + ' imported, ' + failed + ' failed. You can select the failed photos and try again.');
+      if (failureMessages.length) setError(failureMessages.slice(0, 3).join(' | ') + (failureMessages.length > 3 ? ' | and ' + (failureMessages.length - 3) + ' more error(s).' : ''));
+    }
+    await refreshBatches(eventId);
     setSaving(false);
   }
 
@@ -693,34 +781,35 @@ function PhotoImportsPage({ events }) {
   return (
     <>
       <div className="page-heading">
-        <div><div className="eyebrow">PHOTO INTAKE WORKSPACE</div><h1>Photo imports</h1><p>Prepare and track photo import batches for each race event.</p></div>
+        <div><div className="eyebrow">PHOTO INTAKE WORKSPACE</div><h1>Photo imports</h1><p>Upload race photos securely to your separate Cloudflare R2 bucket.</p></div>
       </div>
       <div className="storage-notice">
-        <strong>Storage connection required</strong>
-        <p>This first stage saves import batches in Supabase. The selected files stay on this device and are not uploaded yet. Cloudflare R2 upload and Google Drive intake will be connected in the next stage.</p>
+        <strong>Cloudflare R2 storage connected</strong>
+        <p>Photos are uploaded directly from your browser to the BIB Photo Finder bucket. Each file is limited to 20 MB. Your original files on this device are not changed.</p>
       </div>
       <section className="panel import-panel">
-        <div className="panel-heading"><div><h2>Prepare a photo import</h2><p>Choose an event and select the race photos you plan to import.</p></div></div>
-        <form className="import-form" onSubmit={prepareBatch}>
+        <div className="panel-heading"><div><h2>Upload race photos</h2><p>Choose an event and select JPEG, PNG, WebP, HEIC, HEIF, AVIF, or GIF files.</p></div></div>
+        <form className="import-form" onSubmit={uploadSelectedFiles}>
           <label className="field">Select event
-            <select value={eventId} onChange={e => { setEventId(e.target.value); setMessage(''); setError(''); }} required>
+            <select value={eventId} onChange={e => { setEventId(e.target.value); setMessage(''); setError(''); }} required disabled={saving}>
               <option value="">Choose an event…</option>
               {events.map(item => <option key={item.id} value={item.id}>{item.name} · {item.status}</option>)}
             </select>
           </label>
           {selectedEvent && <div className="import-event-summary"><strong>{selectedEvent.name}</strong><span>{selectedEvent.categories.length} race category(ies) · {selectedEvent.status}</span></div>}
           <label className="field">Choose photo files
-            <input id="photo-import-files" type="file" accept="image/*" multiple onChange={e => setFiles(Array.from(e.target.files || []))} />
+            <input id="photo-import-files" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif,image/gif" multiple disabled={saving} onChange={e => setFiles(Array.from(e.target.files || []))} />
           </label>
           {files.length > 0 && <div className="file-selection">
-            <div><strong>{files.length} file(s) selected</strong><span>{formatSize(totalSize)} total · Ready to prepare</span></div>
-            <button type="button" className="text-btn" onClick={() => { setFiles([]); const picker = document.getElementById('photo-import-files'); if (picker) picker.value = ''; }}>Clear selection</button>
+            <div><strong>{files.length} file(s) selected</strong><span>{formatSize(totalSize)} total · Maximum 20 MB per photo</span></div>
+            <button type="button" className="text-btn" disabled={saving} onClick={clearSelection}>Clear selection</button>
             <ul>{files.slice(0, 6).map((file, index) => <li key={index}>{file.name} <span>{formatSize(file.size)}</span></li>)}</ul>
             {files.length > 6 && <small>and {files.length - 6} more file(s)</small>}
           </div>}
+          {saving && <div className="import-success" role="status">Uploading {progress.done} of {progress.total} photo(s)… Please keep this page open.</div>}
           {error && <div className="import-error" role="alert">{error}</div>}
           {message && <div className="import-success" role="status">{message}</div>}
-          <button className="primary-btn" type="submit" disabled={!eventId || !files.length || saving}>{saving ? 'Saving batch…' : 'Prepare import batch'}</button>
+          <button className="primary-btn" type="submit" disabled={!eventId || !files.length || saving}>{saving ? 'Uploading photos…' : 'Upload photos to R2'}</button>
         </form>
       </section>
       <section className="panel import-history">
