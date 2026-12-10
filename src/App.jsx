@@ -388,7 +388,7 @@ function App() {
             <section className="panel"><div className="panel-heading"><div><h2>All events</h2><p>{events.length} event(s) in this organizer workspace.</p></div></div>{eventsLoading ? <div className="empty-state">Loading events from Supabase…</div> : <EventTable events={events} onSelect={setSelectedEvent} />}</section>
           </>}
 
-          {activePage === 'Photo Imports' && <Placeholder icon="⇧" title="Photo imports" text="Google Drive intake and Cloudflare R2 import will be added in the next development phase." />}
+          {activePage === 'Photo Imports' && <PhotoImportsPage events={events} />}
           {activePage === 'BIB Review' && <Placeholder icon="⌕" title="BIB recognition review" text="Detected bibs, confidence scores, and manual corrections will appear here after the recognition worker is connected." />}
           {activePage === 'Settings' && <Placeholder icon="⚙" title="Workspace settings" text="Supabase, Cloudflare R2, and Google Drive credentials will be configured securely here. Secret keys will never be stored in frontend code." />}
         </div>
@@ -602,6 +602,140 @@ function AuthScreen() {
 function EventTable({ events, onSelect }) {
   if (!events.length) return <div className="empty-state">No events yet. Create your first event to get started.</div>;
   return <div className="table-wrap"><table className="events-table"><thead><tr><th>EVENT</th><th>DATE</th><th>LOCATION</th><th>CATEGORIES</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody>{events.map(event => <tr key={event.id}><td><strong>{event.name}</strong><small>Event #{String(event.id).slice(-5)}</small></td><td>{event.date || 'Not set'}</td><td>{event.location || 'Not set'}</td><td>{event.categories.length}</td><td><span className="draft-pill">{event.status}</span></td><td><button type="button" className="text-btn" onClick={() => onSelect(event)}>View details →</button></td></tr>)}</tbody></table></div>;
+}
+
+
+function PhotoImportsPage({ events }) {
+  const [eventId, setEventId] = useState('');
+  const [files, setFiles] = useState([]);
+  const [batches, setBatches] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!eventId) {
+      setBatches([]);
+      return;
+    }
+    let active = true;
+    async function loadBatches() {
+      setLoading(true);
+      setError('');
+      const { data, error: queryError } = await supabase
+        .from('photo_import_batches')
+        .select('id, event_id, source, status, total_files, imported_files, skipped_files, failed_files, created_at')
+        .eq('event_id', eventId)
+        .order('created_at', { ascending: false });
+      if (!active) return;
+      if (queryError) setError('Could not load import history: ' + queryError.message);
+      else setBatches(data || []);
+      setLoading(false);
+    }
+    loadBatches();
+    return () => { active = false; };
+  }, [eventId]);
+
+  async function prepareBatch(event) {
+    event.preventDefault();
+    if (!eventId || !files.length || saving) return;
+    setSaving(true);
+    setMessage('');
+    setError('');
+    const { data, error: insertError } = await supabase
+      .from('photo_import_batches')
+      .insert({
+        event_id: eventId,
+        source: 'manual',
+        status: 'pending',
+        total_files: files.length,
+        imported_files: 0,
+        skipped_files: 0,
+        failed_files: 0
+      })
+      .select('id, event_id, source, status, total_files, imported_files, skipped_files, failed_files, created_at')
+      .single();
+    if (insertError) {
+      setError('Import batch could not be saved: ' + insertError.message);
+    } else {
+      setBatches(current => [data, ...current]);
+      setMessage('Import batch prepared and saved. The selected files have not been uploaded yet; connect Cloudflare R2 to start the actual photo transfer.');
+      setFiles([]);
+      const picker = document.getElementById('photo-import-files');
+      if (picker) picker.value = '';
+    }
+    setSaving(false);
+  }
+
+  async function changeBatchStatus(batch, nextStatus) {
+    setError('');
+    setMessage('');
+    const { data, error: updateError } = await supabase
+      .from('photo_import_batches')
+      .update({ status: nextStatus, updated_at: new Date().toISOString() })
+      .eq('id', batch.id)
+      .select('id, event_id, source, status, total_files, imported_files, skipped_files, failed_files, created_at')
+      .single();
+    if (updateError) setError('Batch status could not be updated: ' + updateError.message);
+    else {
+      setBatches(current => current.map(item => item.id === batch.id ? data : item));
+      setMessage('Import batch status updated to ' + nextStatus + '.');
+    }
+  }
+
+  const selectedEvent = events.find(item => item.id === eventId);
+  const totalSize = files.reduce((sum, file) => sum + file.size, 0);
+  const formatSize = bytes => bytes < 1024 * 1024
+    ? (bytes / 1024).toFixed(1) + ' KB'
+    : (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+
+  return (
+    <>
+      <div className="page-heading">
+        <div><div className="eyebrow">PHOTO INTAKE WORKSPACE</div><h1>Photo imports</h1><p>Prepare and track photo import batches for each race event.</p></div>
+      </div>
+      <div className="storage-notice">
+        <strong>Storage connection required</strong>
+        <p>This first stage saves import batches in Supabase. The selected files stay on this device and are not uploaded yet. Cloudflare R2 upload and Google Drive intake will be connected in the next stage.</p>
+      </div>
+      <section className="panel import-panel">
+        <div className="panel-heading"><div><h2>Prepare a photo import</h2><p>Choose an event and select the race photos you plan to import.</p></div></div>
+        <form className="import-form" onSubmit={prepareBatch}>
+          <label className="field">Select event
+            <select value={eventId} onChange={e => { setEventId(e.target.value); setMessage(''); setError(''); }} required>
+              <option value="">Choose an event…</option>
+              {events.map(item => <option key={item.id} value={item.id}>{item.name} · {item.status}</option>)}
+            </select>
+          </label>
+          {selectedEvent && <div className="import-event-summary"><strong>{selectedEvent.name}</strong><span>{selectedEvent.categories.length} race category(ies) · {selectedEvent.status}</span></div>}
+          <label className="field">Choose photo files
+            <input id="photo-import-files" type="file" accept="image/*" multiple onChange={e => setFiles(Array.from(e.target.files || []))} />
+          </label>
+          {files.length > 0 && <div className="file-selection">
+            <div><strong>{files.length} file(s) selected</strong><span>{formatSize(totalSize)} total · Ready to prepare</span></div>
+            <button type="button" className="text-btn" onClick={() => { setFiles([]); const picker = document.getElementById('photo-import-files'); if (picker) picker.value = ''; }}>Clear selection</button>
+            <ul>{files.slice(0, 6).map((file, index) => <li key={index}>{file.name} <span>{formatSize(file.size)}</span></li>)}</ul>
+            {files.length > 6 && <small>and {files.length - 6} more file(s)</small>}
+          </div>}
+          {error && <div className="import-error" role="alert">{error}</div>}
+          {message && <div className="import-success" role="status">{message}</div>}
+          <button className="primary-btn" type="submit" disabled={!eventId || !files.length || saving}>{saving ? 'Saving batch…' : 'Prepare import batch'}</button>
+        </form>
+      </section>
+      <section className="panel import-history">
+        <div className="panel-heading"><div><h2>Import history</h2><p>{selectedEvent ? 'Saved batches for ' + selectedEvent.name : 'Select an event above to view its import batches.'}</p></div></div>
+        {!eventId ? <div className="empty-state">Choose an event to see its import history.</div> : loading ? <div className="empty-state">Loading import history…</div> : batches.length === 0 ? <div className="empty-state">No import batches yet for this event.</div> :
+          <div className="batch-list">{batches.map(batch => <div className="batch-row" key={batch.id}>
+            <div className="batch-main"><strong>Manual import batch</strong><span>{new Date(batch.created_at).toLocaleString()} · {batch.total_files} file(s)</span></div>
+            <div className="batch-counts"><span>Imported <b>{batch.imported_files}</b></span><span>Skipped <b>{batch.skipped_files}</b></span><span>Failed <b>{batch.failed_files}</b></span></div>
+            <span className={'batch-status ' + batch.status}>{batch.status.replace('_', ' ')}</span>
+            {batch.status === 'pending' && <button type="button" className="outline-btn" onClick={() => changeBatchStatus(batch, 'paused')}>Pause</button>}
+            {batch.status === 'paused' && <button type="button" className="outline-btn" onClick={() => changeBatchStatus(batch, 'pending')}>Resume</button>}
+          </div>)}</div>}
+      </section>
+    </>
+  );
 }
 
 function Placeholder({ icon, title, text }) {
