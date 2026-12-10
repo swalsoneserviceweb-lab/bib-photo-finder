@@ -64,7 +64,19 @@ Deno.serve(async (req) => {
     if (!eventId || !batchId || !fileName || !contentType || !Number.isFinite(fileSize)) {
       return json(400, { error: "Event, batch, filename, content type, and file size are required." });
     }
-    const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif"]);\n    if (!allowedTypes.has(contentType.toLowerCase())) return json(415, { error: "Use a JPEG, PNG, WebP, HEIC, HEIF, AVIF, or GIF photo." });
+
+    const allowedTypes = new Set([
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/heic",
+      "image/heif",
+      "image/avif",
+      "image/gif",
+    ]);
+    if (!allowedTypes.has(contentType.toLowerCase())) {
+      return json(415, { error: "Use a JPEG, PNG, WebP, HEIC, HEIF, AVIF, or GIF photo." });
+    }
     if (fileSize <= 0 || fileSize > 20 * 1024 * 1024) {
       return json(413, { error: "Each photo must be smaller than or equal to 20 MB." });
     }
@@ -95,9 +107,7 @@ Deno.serve(async (req) => {
       return json(409, { error: "This import batch is paused or closed. Resume it before uploading." });
     }
 
-    const extension = fileName.includes(".") ? fileName.split(".").pop()!.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) : "";
-    const key = `${eventId}/${batchId}/${crypto.randomUUID()}-${safeFilename(fileName)}${extension ? "" : ""}`;
-
+    const key = `${eventId}/${batchId}/${crypto.randomUUID()}-${safeFilename(fileName)}`;
     const s3 = new S3Client({
       region: "auto",
       endpoint,
