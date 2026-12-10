@@ -1,10 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from './lib/supabase';
 
-const starterEvents = [
-  { id: 1, name: 'Demo City Marathon 2027', date: '2027-01-24', location: 'Yangon, Myanmar', status: 'Draft', categories: [{ name: 'Full Marathon', distance: '42', unit: 'KM', prefix: 'A', pattern: 'A[0-9]{4}' }, { name: 'Half Marathon', distance: '21', unit: 'KM', prefix: 'B', pattern: 'B[0-9]{4}' }] },
-];
-
 function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -66,7 +62,9 @@ function App() {
     setWorkspaceBusy(false);
   }
 
-  const [events, setEvents] = useState(starterEvents);
+  const [events, setEvents] = useState([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventBusy, setEventBusy] = useState(false);
   const [activePage, setActivePage] = useState('Overview');
   const [showCreate, setShowCreate] = useState(false);
   const [eventName, setEventName] = useState('');
@@ -101,6 +99,33 @@ function App() {
     return () => { active = false; };
   }, [session]);
 
+  useEffect(() => {
+    if (!session || !hasWorkspace) return;
+    let active = true;
+    async function loadEvents() {
+      setEventsLoading(true);
+      const { data, error } = await supabase
+        .from('events')
+        .select('id, name, slug, event_date, location, is_published, event_categories(id, name, distance, unit, bib_prefix, bib_pattern)')
+        .order('created_at', { ascending: false });
+      if (!active) return;
+      if (error) {
+        setNotice('Could not load events: ' + error.message);
+      } else {
+        setEvents((data || []).map(row => ({
+          id: row.id, name: row.name, date: row.event_date || '', location: row.location || '',
+          status: row.is_published ? 'Published' : 'Draft',
+          categories: (row.event_categories || []).map(category => ({
+            id: category.id, name: category.name, distance: category.distance || '',
+            unit: category.unit || 'KM', prefix: category.bib_prefix || 'A', pattern: category.bib_pattern || ''
+          }))
+        })));
+      }
+      setEventsLoading(false);
+    }
+    loadEvents();
+    return () => { active = false; };
+  }, [session, hasWorkspace]);
   const totalCategories = useMemo(() => events.reduce((sum, event) => sum + event.categories.length, 0), [events]);
 
   function updateCategory(index, field, value) {
@@ -115,18 +140,53 @@ function App() {
     setCategories(current => current.filter((_, i) => i !== index));
   }
 
-  function createEvent(event) {
+  async function createEvent(event) {
     event.preventDefault();
-    if (!eventName.trim()) return;
+    if (!eventName.trim() || eventBusy) return;
+    setEventBusy(true);
+    setNotice('');
+    const { data: membership, error: membershipError } = await supabase
+      .from('organizer_members').select('organizer_id')
+      .eq('user_id', session.user.id).limit(1).maybeSingle();
+    if (membershipError || !membership) {
+      setNotice('Could not find your organizer workspace membership: ' + (membershipError?.message || 'No membership found.'));
+      setEventBusy(false); return;
+    }
+    const baseSlug = eventName.trim().toLowerCase().normalize('NFKD')
+      .replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'race-event';
+    const slug = baseSlug + '-' + Date.now().toString(36);
+    const { data: createdEvent, error: eventError } = await supabase.from('events').insert({
+      organizer_id: membership.organizer_id, name: eventName.trim(), slug,
+      event_date: eventDate || null, location: eventLocation.trim() || null, is_published: false
+    }).select('id').single();
+    if (eventError || !createdEvent) {
+      setNotice('Event could not be saved: ' + (eventError?.message || 'No event record was returned.'));
+      setEventBusy(false); return;
+    }
     const cleanCategories = categories.filter(category => category.name.trim());
-    setEvents(current => [...current, { id: Date.now(), name: eventName.trim(), date: eventDate, location: eventLocation.trim(), status: 'Draft', categories: cleanCategories }]);
-    setEventName('');
-    setEventDate('');
-    setEventLocation('');
+    let categoryNotice = 'Event saved to Supabase successfully.';
+    if (cleanCategories.length) {
+      const rows = cleanCategories.map(category => ({
+        event_id: createdEvent.id, name: category.name.trim(), distance: category.distance.trim() || null,
+        unit: category.unit, bib_prefix: category.prefix, bib_pattern: category.pattern.trim() || null
+      }));
+      const { error: categoryError } = await supabase.from('event_categories').insert(rows);
+      categoryNotice = categoryError
+        ? 'Event was saved, but its categories could not be saved: ' + categoryError.message
+        : 'Event and race categories saved to Supabase successfully.';
+    }
+    const { data: savedCategories } = await supabase.from('event_categories')
+      .select('id, name, distance, unit, bib_prefix, bib_pattern').eq('event_id', createdEvent.id);
+    setEvents(current => [{
+      id: createdEvent.id, name: eventName.trim(), date: eventDate, location: eventLocation.trim(),
+      status: 'Draft', categories: (savedCategories || []).map(category => ({
+        id: category.id, name: category.name, distance: category.distance || '', unit: category.unit || 'KM',
+        prefix: category.bib_prefix || 'A', pattern: category.bib_pattern || ''
+      }))
+    }, ...current]);
+    setEventName(''); setEventDate(''); setEventLocation('');
     setCategories([{ name: '', distance: '', unit: 'KM', prefix: 'A', pattern: '' }]);
-    setShowCreate(false);
-    setActivePage('Events');
-    setNotice('Event created in this browser preview. Connect Supabase to save it permanently.');
+    setShowCreate(false); setActivePage('Events'); setNotice(categoryNotice); setEventBusy(false);
   }
 
   if (authLoading) return <AuthMessage text="Checking your organizer session…" />;
@@ -175,14 +235,14 @@ function App() {
             </div>
             <section className="panel">
               <div className="panel-heading"><div><h2>Recent events</h2><p>Your events and their current setup status.</p></div><button className="text-btn" onClick={() => setActivePage('Events')}>View all events →</button></div>
-              <EventTable events={events.slice(0, 4)} />
+              {eventsLoading ? <div className="empty-state">Loading events from Supabase…</div> : <EventTable events={events.slice(0, 4)} />}
             </section>
             <section className="next-step"><div className="next-icon">✦</div><div><strong>Next up: Connect your storage</strong><p>Configure Supabase and Cloudflare R2 after the event setup flow is ready.</p></div><span className="status-pill">PLANNED</span></section>
           </>}
 
           {activePage === 'Events' && <>
             <div className="page-heading"><div><div className="eyebrow">EVENT MANAGEMENT</div><h1>Your events</h1><p>Create events and define the bib rules that match each race.</p></div><button className="primary-btn" onClick={() => setShowCreate(true)}>＋ Create Event</button></div>
-            <section className="panel"><div className="panel-heading"><div><h2>All events</h2><p>{events.length} event(s) in this browser preview.</p></div></div><EventTable events={events} /></section>
+            <section className="panel"><div className="panel-heading"><div><h2>All events</h2><p>{events.length} event(s) in this organizer workspace.</p></div></div>{eventsLoading ? <div className="empty-state">Loading events from Supabase…</div> : <EventTable events={events} />}</section>
           </>}
 
           {activePage === 'Photo Imports' && <Placeholder icon="⇧" title="Photo imports" text="Google Drive intake and Cloudflare R2 import will be added in the next development phase." />}
@@ -208,7 +268,7 @@ function App() {
             <label className="field pattern-field">BIB pattern<input value={category.pattern} onChange={e => updateCategory(index, 'pattern', e.target.value)} placeholder="e.g. A[0-9]{4}" /></label>
             <button type="button" className="remove-btn" onClick={() => removeCategory(index)} aria-label="Remove category" title="Remove category">×</button>
           </div>)}</div>
-          <div className="modal-foot"><span>Saved locally for preview only</span><button type="button" className="cancel-btn" onClick={() => setShowCreate(false)}>Cancel</button><button className="primary-btn" type="submit">Create Event →</button></div>
+          <div className="modal-foot"><span>Saved securely to your Supabase workspace</span><button type="button" className="cancel-btn" onClick={() => setShowCreate(false)}>Cancel</button><button className="primary-btn" type="submit" disabled={eventBusy}>{eventBusy ? "Saving…" : "Create Event →"}</button></div>
         </form>
       </div>}
     </div>
