@@ -30,19 +30,18 @@ function cleanOcrToken(value) {
 
 function makeTextFragmentCandidates(text) {
   const candidates = [];
-  for (const line of String(text || '').split(/\\r?\\n/)) {
-    const tokens = line.split(/\\s+/).map(cleanOcrToken).filter(Boolean);
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const tokens = line.split(/\s+/).map(cleanOcrToken).filter(Boolean);
     for (let i = 0; i < tokens.length - 1; i += 1) {
       const first = tokens[i];
       const second = tokens[i + 1];
-      if (/^[A-Z]{1,2}\\d{1,4}$/.test(first) && /^\\d{2,7}$/.test(second)) {
+      if (/^[A-Z]{1,2}\d{1,4}$/.test(first) && /^\d{2,7}$/.test(second)) {
         candidates.push({ value: first + second, confidence: 0.25, bbox: null });
       }
     }
   }
   return candidates;
 }
-
 function makeOcrCandidates(words) {
   const usable = (words || []).map(word => ({
     value: cleanOcrToken(word.text),
