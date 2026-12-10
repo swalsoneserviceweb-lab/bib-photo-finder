@@ -68,6 +68,7 @@ function App() {
   const [activePage, setActivePage] = useState('Overview');
   const [showCreate, setShowCreate] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState(null);
+  const [eventDetailsBusy, setEventDetailsBusy] = useState(false);
   const [categoryBusy, setCategoryBusy] = useState(false);
   const [newDetailCategory, setNewDetailCategory] = useState({ name: '', distance: '', unit: 'KM', prefix: 'A', pattern: '' });
   const [eventName, setEventName] = useState('');
@@ -192,6 +193,57 @@ function App() {
     setShowCreate(false); setActivePage('Events'); setNotice(categoryNotice); setEventBusy(false);
   }
 
+  function updateSelectedEventField(field, value) {
+    setSelectedEvent(current => current ? { ...current, [field]: value } : current);
+  }
+
+  async function saveSelectedEvent() {
+    if (!selectedEvent || !selectedEvent.name.trim() || eventDetailsBusy) return;
+    setEventDetailsBusy(true);
+    setNotice('');
+    const { error } = await supabase.from('events').update({
+      name: selectedEvent.name.trim(),
+      event_date: selectedEvent.date || null,
+      location: selectedEvent.location.trim() || null
+    }).eq('id', selectedEvent.id);
+    if (error) {
+      setNotice('Event could not be updated: ' + error.message);
+    } else {
+      const saved = { ...selectedEvent, name: selectedEvent.name.trim(), location: selectedEvent.location.trim() };
+      setSelectedEvent(saved);
+      setEvents(current => current.map(item => item.id === saved.id ? saved : item));
+      setNotice('Event details updated successfully.');
+    }
+    setEventDetailsBusy(false);
+  }
+
+  async function deleteSelectedEvent() {
+    if (!selectedEvent || eventDetailsBusy) return;
+    const confirmed = window.confirm(
+      'Delete the event "' + selectedEvent.name + '" and all of its race categories? This cannot be undone.'
+    );
+    if (!confirmed) return;
+    setEventDetailsBusy(true);
+    setNotice('');
+    const { error: categoryError } = await supabase
+      .from('event_categories').delete().eq('event_id', selectedEvent.id);
+    if (categoryError) {
+      setNotice('Event categories could not be removed. The event was not deleted: ' + categoryError.message);
+      setEventDetailsBusy(false);
+      return;
+    }
+    const { error: eventError } = await supabase.from('events').delete().eq('id', selectedEvent.id);
+    if (eventError) {
+      setNotice('Categories were removed, but the event could not be deleted: ' + eventError.message);
+      setEventDetailsBusy(false);
+      return;
+    }
+    setEvents(current => current.filter(item => item.id !== selectedEvent.id));
+    setSelectedEvent(null);
+    setNotice('Event and its race categories deleted successfully.');
+    setEventDetailsBusy(false);
+  }
+
   function updateSelectedCategoryField(categoryId, field, value) {
     setSelectedEvent(current => current ? ({
       ...current,
@@ -314,11 +366,16 @@ function App() {
       {selectedEvent && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setSelectedEvent(null); }}>
         <section className="modal">
           <div className="modal-head"><div><div className="eyebrow">EVENT DETAILS</div><h2>{selectedEvent.name}</h2><p>Review the event setup and organizer-defined BIB rules.</p></div><button type="button" className="close-btn" onClick={() => setSelectedEvent(null)}>×</button></div>
-          <div className="form-grid">
-            <div className="field"><span>Event date</span><strong>{selectedEvent.date || 'Not set'}</strong></div>
-            <div className="field"><span>Location</span><strong>{selectedEvent.location || 'Not set'}</strong></div>
+          <div className="form-grid event-edit-grid">
+            <label className="field full">Event name<input required value={selectedEvent.name} onChange={e => updateSelectedEventField('name', e.target.value)} /></label>
+            <label className="field">Event date<input type="date" value={selectedEvent.date || ''} onChange={e => updateSelectedEventField('date', e.target.value)} /></label>
+            <label className="field">Location<input value={selectedEvent.location || ''} onChange={e => updateSelectedEventField('location', e.target.value)} placeholder="City, Country" /></label>
             <div className="field"><span>Status</span><strong>{selectedEvent.status}</strong></div>
             <div className="field"><span>Race categories</span><strong>{selectedEvent.categories.length}</strong></div>
+            <div className="event-detail-actions">
+              <button type="button" className="primary-btn" disabled={eventDetailsBusy || !selectedEvent.name.trim()} onClick={saveSelectedEvent}>{eventDetailsBusy ? 'Please wait…' : 'Save event changes'}</button>
+              <button type="button" className="delete-event-btn" disabled={eventDetailsBusy} onClick={deleteSelectedEvent}>Delete event</button>
+            </div>
           </div>
           <div className="category-head"><div><h3>Race categories & BIB rules</h3><p>Edit existing categories, add new ones, or remove categories for this event.</p></div></div>
           {selectedEvent.categories.length ? <div className="category-list">{selectedEvent.categories.map(category => <div className="category-row" key={category.id}>
@@ -343,7 +400,7 @@ function App() {
               <button className="primary-btn" type="submit" disabled={categoryBusy}>{categoryBusy ? 'Saving…' : '＋ Add category'}</button>
             </div>
           </form>
-          <div className="modal-foot"><span>Changes are saved to Supabase</span><button type="button" className="cancel-btn" onClick={() => setSelectedEvent(null)}>Close</button></div>
+          <div className="modal-foot"><span>Event and category changes are saved to Supabase</span><button type="button" className="cancel-btn" onClick={() => setSelectedEvent(null)}>Close</button></div>
         </section>
       </div>}
 
