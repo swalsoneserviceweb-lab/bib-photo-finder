@@ -67,6 +67,7 @@ function App() {
   const [eventBusy, setEventBusy] = useState(false);
   const [activePage, setActivePage] = useState('Overview');
   const [showCreate, setShowCreate] = useState(false);
+  const [selectedEvent, setSelectedEvent] = useState(null);
   const [eventName, setEventName] = useState('');
   const [eventDate, setEventDate] = useState('');
   const [eventLocation, setEventLocation] = useState('');
@@ -235,14 +236,14 @@ function App() {
             </div>
             <section className="panel">
               <div className="panel-heading"><div><h2>Recent events</h2><p>Your events and their current setup status.</p></div><button className="text-btn" onClick={() => setActivePage('Events')}>View all events →</button></div>
-              {eventsLoading ? <div className="empty-state">Loading events from Supabase…</div> : <EventTable events={events.slice(0, 4)} />}
+              {eventsLoading ? <div className="empty-state">Loading events from Supabase…</div> : <EventTable events={events.slice(0, 4)} onSelect={setSelectedEvent} />}
             </section>
             <section className="next-step"><div className="next-icon">✦</div><div><strong>Next up: Connect your storage</strong><p>Configure Supabase and Cloudflare R2 after the event setup flow is ready.</p></div><span className="status-pill">PLANNED</span></section>
           </>}
 
           {activePage === 'Events' && <>
             <div className="page-heading"><div><div className="eyebrow">EVENT MANAGEMENT</div><h1>Your events</h1><p>Create events and define the bib rules that match each race.</p></div><button className="primary-btn" onClick={() => setShowCreate(true)}>＋ Create Event</button></div>
-            <section className="panel"><div className="panel-heading"><div><h2>All events</h2><p>{events.length} event(s) in this organizer workspace.</p></div></div>{eventsLoading ? <div className="empty-state">Loading events from Supabase…</div> : <EventTable events={events} />}</section>
+            <section className="panel"><div className="panel-heading"><div><h2>All events</h2><p>{events.length} event(s) in this organizer workspace.</p></div></div>{eventsLoading ? <div className="empty-state">Loading events from Supabase…</div> : <EventTable events={events} onSelect={setSelectedEvent} />}</section>
           </>}
 
           {activePage === 'Photo Imports' && <Placeholder icon="⇧" title="Photo imports" text="Google Drive intake and Cloudflare R2 import will be added in the next development phase." />}
@@ -250,6 +251,21 @@ function App() {
           {activePage === 'Settings' && <Placeholder icon="⚙" title="Workspace settings" text="Supabase, Cloudflare R2, and Google Drive credentials will be configured securely here. Secret keys will never be stored in frontend code." />}
         </div>
       </main>
+
+      {selectedEvent && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setSelectedEvent(null); }}>
+        <section className="modal">
+          <div className="modal-head"><div><div className="eyebrow">EVENT DETAILS</div><h2>{selectedEvent.name}</h2><p>Review the event setup and organizer-defined BIB rules.</p></div><button type="button" className="close-btn" onClick={() => setSelectedEvent(null)}>×</button></div>
+          <div className="form-grid">
+            <div className="field"><span>Event date</span><strong>{selectedEvent.date || 'Not set'}</strong></div>
+            <div className="field"><span>Location</span><strong>{selectedEvent.location || 'Not set'}</strong></div>
+            <div className="field"><span>Status</span><strong>{selectedEvent.status}</strong></div>
+            <div className="field"><span>Race categories</span><strong>{selectedEvent.categories.length}</strong></div>
+          </div>
+          <div className="category-head"><div><h3>Race categories & BIB rules</h3><p>Configured categories for this event.</p></div></div>
+          {selectedEvent.categories.length ? <div className="table-wrap"><table className="events-table"><thead><tr><th>CATEGORY</th><th>DISTANCE</th><th>PREFIX</th><th>BIB PATTERN</th></tr></thead><tbody>{selectedEvent.categories.map(category => <tr key={category.id}><td><strong>{category.name}</strong></td><td>{category.distance ? `${category.distance} ${category.unit}` : 'Not set'}</td><td>{category.prefix}</td><td><code>{category.pattern || 'Not set'}</code></td></tr>)}</tbody></table></div> : <div className="empty-state">No race categories have been added to this event.</div>}
+          <div className="modal-foot"><span>Read from your Supabase workspace</span><button type="button" className="cancel-btn" onClick={() => setSelectedEvent(null)}>Close</button></div>
+        </section>
+      </div>}
 
       {showCreate && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setShowCreate(false); }}>
         <form className="modal" onSubmit={createEvent}>
@@ -333,9 +349,9 @@ function AuthScreen() {
     </form></div>
   );
 }
-function EventTable({ events }) {
+function EventTable({ events, onSelect }) {
   if (!events.length) return <div className="empty-state">No events yet. Create your first event to get started.</div>;
-  return <div className="table-wrap"><table className="events-table"><thead><tr><th>EVENT</th><th>DATE</th><th>LOCATION</th><th>CATEGORIES</th><th>STATUS</th></tr></thead><tbody>{events.map(event => <tr key={event.id}><td><strong>{event.name}</strong><small>Event #{String(event.id).slice(-5)}</small></td><td>{event.date || 'Not set'}</td><td>{event.location || 'Not set'}</td><td>{event.categories.length}</td><td><span className="draft-pill">{event.status}</span></td></tr>)}</tbody></table></div>;
+  return <div className="table-wrap"><table className="events-table"><thead><tr><th>EVENT</th><th>DATE</th><th>LOCATION</th><th>CATEGORIES</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody>{events.map(event => <tr key={event.id}><td><strong>{event.name}</strong><small>Event #{String(event.id).slice(-5)}</small></td><td>{event.date || 'Not set'}</td><td>{event.location || 'Not set'}</td><td>{event.categories.length}</td><td><span className="draft-pill">{event.status}</span></td><td><button type="button" className="text-btn" onClick={() => onSelect(event)}>View details →</button></td></tr>)}</tbody></table></div>;
 }
 
 function Placeholder({ icon, title, text }) {
