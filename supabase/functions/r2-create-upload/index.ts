@@ -51,7 +51,7 @@ Deno.serve(async (req) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    const { data: userData, error: userError } = await supabase.auth.getUser();
+    const { data: userData, error: userError } = await supabase.auth.getUser(authorization.slice("Bearer ".length));
     if (userError || !userData.user) return json(401, { error: "Your session is invalid or expired. Please sign in again." });
 
     const body = await req.json();
