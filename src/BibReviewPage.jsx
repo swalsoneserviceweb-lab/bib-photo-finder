@@ -17,7 +17,7 @@ function matchesOrganizerRule(value, category) {
   }
   const prefix = String(category.prefix || '').trim().toUpperCase();
   return Boolean(prefix && candidate.startsWith(prefix) &&
-    candidate.length > prefix.length && /\\d/.test(candidate));
+    candidate.length > prefix.length && /\d/.test(candidate));
 }
 
 function cleanOcrToken(value) {
@@ -36,9 +36,6 @@ function makeOcrCandidates(words) {
   })).filter(word => word.value);
 
   const candidates = [...usable];
-
-  // Join nearby OCR words on the same line. This handles cases where a bib
-  // such as E35612 is read as separate pieces such as "E3" and "5612".
   const positioned = usable.filter(word => word.bbox)
     .sort((a, b) => {
       const ay = (a.bbox.y0 + a.bbox.y1) / 2;
@@ -105,7 +102,6 @@ export default function BibReviewPage({ events }) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [ocrText, setOcrText] = useState('');
-  const [workerReady, setWorkerReady] = useState(false);
 
   const selectedEvent = events.find(item => item.id === eventId);
   const categories = selectedEvent?.categories || [];
@@ -191,7 +187,7 @@ export default function BibReviewPage({ events }) {
         passes.push(result);
       }
 
-      const fullText = passes.map(result => result.data.text || '').filter(Boolean).join('\\n\\n--- Second OCR pass ---\\n\\n');
+      const fullText = passes.map(result => result.data.text || '').filter(Boolean).join('\n\n--- Second OCR pass ---\n\n');
       setOcrText(fullText);
 
       const allCandidates = passes.flatMap(result => makeOcrCandidates(result.data.words || []));
@@ -300,12 +296,14 @@ export default function BibReviewPage({ events }) {
         <div className="panel-heading"><div><h2>OCR text result</h2><p>Combined raw text from both OCR passes. Verify the actual photo before confirming a BIB.</p></div></div>
         <pre>{ocrText}</pre>
       </section>}
-      {recognized.length > 0 && <section className="panel ocr-result-panel">
-        <div className="panel-heading"><div><h2>Recent BIB suggestions</h2><p>These are unconfirmed OCR readings and must be checked by an organizer.</p></div></div>
-        <div className="table-wrap"><table className="events-table"><thead><tr><th>BIB NUMBER</th><th>SOURCE</th><th>CONFIDENCE</th><th>REVIEW STATUS</th></tr></thead><tbody>
-          {recognized.map(item => <tr key={item.id}><td><strong>{item.bib_number}</strong></td><td>{item.source}</td><td>{item.confidence == null ? '—' : Math.round(Number(item.confidence) * 100) + '%'}</td><td><span className="draft-pill">{item.status.replace('_', ' ')}</span></td></tr>)}
-        </tbody></table></div>
-      </section>}
+      <section className="panel ocr-result-panel">
+        <div className="panel-heading"><div><h2>Recent BIB Suggestions</h2><p>These are unconfirmed OCR readings and must be checked by an organizer.</p></div></div>
+        {recognized.length === 0
+          ? <div className="empty-state">No BIB suggestions have been saved for this event yet. Run OCR on a photo, then click Refresh if needed.</div>
+          : <div className="table-wrap"><table className="events-table"><thead><tr><th>BIB NUMBER</th><th>SOURCE</th><th>CONFIDENCE</th><th>REVIEW STATUS</th></tr></thead><tbody>
+              {recognized.map(item => <tr key={item.id}><td><strong>{item.bib_number}</strong></td><td>{item.source}</td><td>{item.confidence == null ? '—' : Math.round(Number(item.confidence) * 100) + '%'}</td><td><span className="draft-pill">{item.status.replace('_', ' ')}</span></td></tr>)}
+            </tbody></table></div>}
+      </section>
     </>
   );
 }
