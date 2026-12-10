@@ -36,6 +36,40 @@ function makeOcrCandidates(words) {
   })).filter(word => word.value);
 
   const candidates = [...usable];
+
+  // Reassemble split BIBs such as "E35" + "612" even when OCR
+  // places the two fragments on neighboring lines or gives loose boxes.
+  const prefixes = usable.filter(word => /^[A-Z]{1,2}\d{1,4}$/.test(word.value));
+  const digitParts = usable.filter(word => /^\d{2,7}$/.test(word.value));
+  for (const prefix of prefixes) {
+    for (const digits of digitParts) {
+      if (prefix === digits) continue;
+      if (prefix.value.length + digits.value.length > 9) continue;
+      let near = true;
+      if (prefix.bbox && digits.bbox) {
+        const ph = Math.max(1, prefix.bbox.y1 - prefix.bbox.y0);
+        const dh = Math.max(1, digits.bbox.y1 - digits.bbox.y0);
+        const verticalDistance = Math.abs(
+          (prefix.bbox.y0 + prefix.bbox.y1) / 2 -
+          (digits.bbox.y0 + digits.bbox.y1) / 2
+        );
+        const horizontalDistance = Math.max(
+          0,
+          Math.max(prefix.bbox.x0, digits.bbox.x0) -
+          Math.min(prefix.bbox.x1, digits.bbox.x1)
+        );
+        near = verticalDistance <= Math.max(ph, dh) * 3.5 &&
+          horizontalDistance <= Math.max(ph, dh) * 8;
+      }
+      if (near) {
+        candidates.push({
+          value: prefix.value + digits.value,
+          confidence: Math.min(prefix.confidence, digits.confidence),
+          bbox: null
+        });
+      }
+    }
+  }
   const positioned = usable.filter(word => word.bbox)
     .sort((a, b) => {
       const ay = (a.bbox.y0 + a.bbox.y1) / 2;
@@ -227,7 +261,7 @@ export default function BibReviewPage({ events }) {
         passes.push(result);
       }
 
-      const fullText = passes.map(result => result.data.text || '').filter(Boolean).join('\n\n--- Second OCR pass ---\n\n');
+      const fullText = passes.map((result, index) => '--- OCR pass ' + (index + 1) + ' ---\n' + (result.data.text || '')).join('\n\n');
       setOcrText(fullText);
 
       const allCandidates = passes.flatMap(result => makeOcrCandidates(result.data.words || []));
