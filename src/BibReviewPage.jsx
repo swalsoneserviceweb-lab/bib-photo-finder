@@ -200,6 +200,11 @@ export default function BibReviewPage({ events }) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [ocrText, setOcrText] = useState('');
+  const [editingId, setEditingId] = useState('');
+  const [editValue, setEditValue] = useState('');
+  const [manualPhotoId, setManualPhotoId] = useState('');
+  const [manualValue, setManualValue] = useState('');
+  const [savingReview, setSavingReview] = useState(false);
 
   const selectedEvent = events.find(item => item.id === eventId);
   const categories = selectedEvent?.categories || [];
@@ -235,6 +240,69 @@ export default function BibReviewPage({ events }) {
   useEffect(() => {
     refresh();
   }, [eventId]);
+
+  async function getReviewerId() {
+    const { data, error: authError } = await supabase.auth.getUser();
+    if (authError) throw authError;
+    if (!data?.user?.id) throw new Error('Please sign in again before reviewing BIB numbers.');
+    return data.user.id;
+  }
+
+  async function updateReview(item, updates, successText) {
+    if (savingReview) return;
+    setSavingReview(true); setError(''); setMessage('');
+    try {
+      const reviewerId = await getReviewerId();
+      const { error: updateError } = await supabase.from('photo_bib_numbers')
+        .update({ ...updates, reviewed_by: reviewerId, reviewed_at: new Date().toISOString() })
+        .eq('id', item.id).eq('event_id', eventId);
+      if (updateError) throw updateError;
+      setEditingId(''); setEditValue(''); setMessage(successText);
+      await refresh();
+    } catch (err) {
+      setError('Could not update BIB review: ' + (err.message || 'Unknown error'));
+    } finally { setSavingReview(false); }
+  }
+
+  async function saveEditedBib(item) {
+    const value = cleanOcrToken(editValue);
+    if (!value) { setError('Enter a BIB number before saving.'); return; }
+    await updateReview(item, { bib_number: value, source: 'manual', status: 'needs_review', reviewed_by: null, reviewed_at: null },
+      'BIB number corrected and saved as Needs Review. Please confirm it after checking the photo.');
+  }
+
+  async function confirmBib(item) {
+    if (!categories.some(category => matchesOrganizerRule(item.bib_number, category))) {
+      setError('This BIB does not match any configured event category rule. Edit the number or update the category pattern before confirming.');
+      return;
+    }
+    await updateReview(item, { status: 'confirmed' }, 'BIB ' + item.bib_number + ' confirmed successfully.');
+  }
+
+  async function rejectBib(item) {
+    await updateReview(item, { status: 'rejected' }, 'BIB ' + item.bib_number + ' rejected.');
+  }
+
+  async function addManualBib(photoId) {
+    const value = cleanOcrToken(manualValue);
+    if (!value) { setError('Enter a BIB number before adding it.'); return; }
+    if (savingReview) return;
+    setSavingReview(true); setError(''); setMessage('');
+    try {
+      const reviewerId = await getReviewerId();
+      const { error: insertError } = await supabase.from('photo_bib_numbers').insert({
+        event_id: eventId, photo_id: photoId, bib_number: value, confidence: null,
+        source: 'manual', status: 'needs_review', reviewed_by: reviewerId,
+        reviewed_at: new Date().toISOString()
+      });
+      if (insertError) throw insertError;
+      setManualPhotoId(''); setManualValue('');
+      setMessage('Manual BIB ' + value + ' added as Needs Review. Confirm it after checking the photo.');
+      await refresh();
+    } catch (err) {
+      setError('Could not add manual BIB: ' + (err.message || 'Unknown error'));
+    } finally { setSavingReview(false); }
+  }
 
   async function processPhoto(photo) {
     if (!eventId || workingId) return;
@@ -402,9 +470,18 @@ export default function BibReviewPage({ events }) {
           <div className="ocr-photo-list">
             {photos.map(photo => <div className="ocr-photo-row" key={photo.id}>
               <div className="ocr-photo-info"><strong>{photo.original_filename || 'Race photo'}</strong><span>Status: {photo.processing_status} · {new Date(photo.created_at).toLocaleString()}</span></div>
-              <button type="button" className="primary-btn" onClick={() => processPhoto(photo)} disabled={Boolean(workingId) || !categories.length}>
-                {workingId === photo.id ? 'Processing…' : photo.processing_status === 'failed' ? 'Retry OCR' : photo.processing_status === 'needs_review' ? 'Run OCR Again' : 'Run OCR'}
-              </button>
+              <div className="ocr-photo-actions">
+                <button type="button" className="primary-btn" onClick={() => processPhoto(photo)} disabled={Boolean(workingId) || savingReview || !categories.length}>
+                  {workingId === photo.id ? 'Processing…' : photo.processing_status === 'failed' ? 'Retry OCR' : photo.processing_status === 'needs_review' ? 'Run OCR Again' : 'Run OCR'}
+                </button>
+                <button type="button" className="outline-btn" onClick={() => { setManualPhotoId(manualPhotoId === photo.id ? '' : photo.id); setManualValue(''); }} disabled={savingReview}>Add BIB manually</button>
+              </div>
+              {manualPhotoId === photo.id && <div className="manual-bib-entry">
+                <label className="field">BIB number
+                  <input value={manualValue} onChange={event => setManualValue(event.target.value.toUpperCase())} placeholder="e.g. E35612" maxLength={24} />
+                </label>
+                <button type="button" className="primary-btn" onClick={() => addManualBib(photo.id)} disabled={savingReview || !manualValue.trim()}>{savingReview ? 'Saving…' : 'Save manual BIB'}</button>
+              </div>}
             </div>)}
           </div>}
       </section>
@@ -413,13 +490,28 @@ export default function BibReviewPage({ events }) {
         <pre>{ocrText}</pre>
       </section>}
       <section className="panel ocr-result-panel">
-        <div className="panel-heading"><div><h2>Recent BIB Suggestions</h2><p>These are unconfirmed OCR readings. Numbers that do not match the event rules may be incomplete reads; check for missing prefixes or digits before confirming.</p></div></div>
+        <div className="panel-heading"><div><h2>Recent BIB Suggestions</h2><p>Edit incorrect readings, confirm valid BIBs, or reject false readings. Manual changes are not automatically confirmed.</p></div></div>
         {recognized.length === 0
-          ? <div className="empty-state">No BIB suggestions have been saved for this event yet. Run OCR on a photo, then click Refresh if needed.</div>
-          : <div className="table-wrap"><table className="events-table"><thead><tr><th>BIB NUMBER</th><th>SOURCE</th><th>CONFIDENCE</th><th>REVIEW STATUS</th></tr></thead><tbody>
-              {recognized.map(item => <tr key={item.id}><td><strong>{item.bib_number}</strong></td><td>{item.source}</td><td>{item.confidence == null ? '—' : Math.round(Number(item.confidence) * 100) + '%'}</td><td><span className="draft-pill">{item.status.replace('_', ' ')}</span>{!categories.some(category => matchesOrganizerRule(item.bib_number, category)) && /^\d{3,7}$/.test(item.bib_number) && <small className="muted-text">Possible partial — check BIB prefix</small>}</td></tr>)}
+          ? <div className="empty-state">No BIB suggestions have been saved for this event yet. Run OCR on a photo or add a manual BIB from a photo above.</div>
+          : <div className="table-wrap"><table className="events-table"><thead><tr><th>BIB NUMBER</th><th>SOURCE</th><th>CONFIDENCE</th><th>REVIEW STATUS</th><th>ACTIONS</th></tr></thead><tbody>
+              {recognized.map(item => <tr key={item.id}>
+                <td>{editingId === item.id ? <input aria-label="Edit BIB number" value={editValue} onChange={event => setEditValue(event.target.value.toUpperCase())} maxLength={24} /> : <strong>{item.bib_number}</strong>}</td>
+                <td>{item.source}</td>
+                <td>{item.confidence == null ? 'Manual' : Math.round(Number(item.confidence) * 100) + '%'}</td>
+                <td><span className="draft-pill">{item.status.replace('_', ' ')}</span>{!categories.some(category => matchesOrganizerRule(item.bib_number, category)) && /^\d{3,7}$/.test(item.bib_number) && <small className="muted-text">Possible partial — check BIB prefix</small>}</td>
+                <td><div className="bib-review-actions">
+                  {editingId === item.id ? <>
+                    <button type="button" className="primary-btn" onClick={() => saveEditedBib(item)} disabled={savingReview || !editValue.trim()}>Save</button>
+                    <button type="button" className="outline-btn" onClick={() => { setEditingId(''); setEditValue(''); }} disabled={savingReview}>Cancel</button>
+                  </> : <>
+                    <button type="button" className="outline-btn" onClick={() => { setEditingId(item.id); setEditValue(item.bib_number); }} disabled={savingReview}>Edit</button>
+                    {item.status !== 'confirmed' && <button type="button" className="primary-btn" onClick={() => confirmBib(item)} disabled={savingReview}>Confirm</button>}
+                    {item.status !== 'rejected' && <button type="button" className="outline-btn" onClick={() => rejectBib(item)} disabled={savingReview}>Reject</button>}
+                  </>}
+                </div></td>
+              </tr>)}
             </tbody></table></div>}
-      </section>
+      </section>>
     </>
   );
 }
