@@ -1,80 +1,124 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
-const principles = [
-  {
-    number: '01',
-    title: 'Organizer-defined bib rules',
-    description: 'Configure any race category, distance, unit, A–Z prefix, and bib pattern per event. Nothing is hardcoded.',
-  },
-  {
-    number: '02',
-    title: 'One photo, multiple bibs',
-    description: 'Group photos can appear in every runner’s search results when multiple bibs are detected.',
-  },
-  {
-    number: '03',
-    title: 'Human review when uncertain',
-    description: 'Low-confidence or unreadable bibs go to Needs Review instead of being guessed.',
-  },
-  {
-    number: '04',
-    title: 'Original photos stay safe',
-    description: 'Drive imports create copies in R2. The app never renames, moves, or deletes photographer originals.',
-  },
+const starterEvents = [
+  { id: 1, name: 'Demo City Marathon 2027', date: '2027-01-24', location: 'Yangon, Myanmar', status: 'Draft', categories: [{ name: 'Full Marathon', distance: '42', unit: 'KM', prefix: 'A', pattern: 'A[0-9]{4}' }, { name: 'Half Marathon', distance: '21', unit: 'KM', prefix: 'B', pattern: 'B[0-9]{4}' }] },
 ];
 
 function App() {
-  const [bib, setBib] = useState('');
+  const [events, setEvents] = useState(starterEvents);
+  const [activePage, setActivePage] = useState('Overview');
+  const [showCreate, setShowCreate] = useState(false);
+  const [eventName, setEventName] = useState('');
+  const [eventDate, setEventDate] = useState('');
+  const [eventLocation, setEventLocation] = useState('');
+  const [categories, setCategories] = useState([{ name: '', distance: '', unit: 'KM', prefix: 'A', pattern: '' }]);
+  const [notice, setNotice] = useState('');
 
-  function handleSearch(event) {
+  const totalCategories = useMemo(() => events.reduce((sum, event) => sum + event.categories.length, 0), [events]);
+
+  function updateCategory(index, field, value) {
+    setCategories(current => current.map((category, i) => i === index ? { ...category, [field]: value } : category));
+  }
+
+  function addCategory() {
+    setCategories(current => [...current, { name: '', distance: '', unit: 'KM', prefix: 'A', pattern: '' }]);
+  }
+
+  function removeCategory(index) {
+    setCategories(current => current.filter((_, i) => i !== index));
+  }
+
+  function createEvent(event) {
     event.preventDefault();
-    if (!bib.trim()) return;
-    window.alert('Runner search will be available in a later milestone. Your bib entry: ' + bib.trim());
+    if (!eventName.trim()) return;
+    const cleanCategories = categories.filter(category => category.name.trim());
+    setEvents(current => [...current, { id: Date.now(), name: eventName.trim(), date: eventDate, location: eventLocation.trim(), status: 'Draft', categories: cleanCategories }]);
+    setEventName('');
+    setEventDate('');
+    setEventLocation('');
+    setCategories([{ name: '', distance: '', unit: 'KM', prefix: 'A', pattern: '' }]);
+    setShowCreate(false);
+    setActivePage('Events');
+    setNotice('Event created in this browser preview. Connect Supabase to save it permanently.');
   }
 
   return (
-    <main>
-      <nav className="nav">
-        <a className="brand" href="#top"><span className="brand-mark">B</span> BIB Photo Finder</a>
-        <a className="github-link" href="https://github.com/swalsoneserviceweb-lab/bib-photo-finder" target="_blank" rel="noreferrer">Open source ↗</a>
-      </nav>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <a className="brand" href="#overview"><span className="brand-mark">B</span><span>BIB Photo Finder<small>ORGANIZER WORKSPACE</small></span></a>
+        <div className="side-label">WORKSPACE</div>
+        {['Overview', 'Events', 'Photo Imports', 'BIB Review', 'Settings'].map(item => (
+          <button key={item} className={activePage === item ? 'side-link active' : 'side-link'} onClick={() => { setActivePage(item); setNotice(''); }}>
+            <span className="side-icon">{({ Overview: '▦', Events: '◇', 'Photo Imports': '⇧', 'BIB Review': '⌕', Settings: '⚙' })[item]}</span>{item}
+            {item === 'BIB Review' && <span className="side-soon">SOON</span>}
+          </button>
+        ))}
+        <div className="sidebar-bottom"><div className="workspace-avatar">O</div><div><strong>Organizer workspace</strong><small>Local preview · Not connected</small></div></div>
+      </aside>
 
-      <section className="hero" id="top">
-        <div className="eyebrow"><span className="pulse" /> OPEN-SOURCE RACE PHOTO PLATFORM</div>
-        <h1>Find your race day.<br /><span>One bib at a time.</span></h1>
-        <p className="hero-copy">A self-hostable photo finder that helps runners discover their event photos by bib number—even when face recognition is not enough.</p>
-        <form className="search-box" onSubmit={handleSearch}>
-          <label className="sr-only" htmlFor="bib-search">Enter your bib number</label>
-          <input id="bib-search" value={bib} onChange={(event) => setBib(event.target.value)} placeholder="Enter your BIB number" />
-          <button type="submit">Find Photos <span>→</span></button>
+      <main className="main-area">
+        <header className="topbar"><div><span className="breadcrumb">Workspace</span><span className="crumb-sep">/</span><strong>{activePage}</strong></div><a href="https://github.com/swalsoneserviceweb-lab/bib-photo-finder" target="_blank" rel="noreferrer" className="top-github">GitHub ↗</a></header>
+
+        <div className="page-content">
+          {notice && <div className="notice"><span>✓</span>{notice}<button onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
+
+          {activePage === 'Overview' && <>
+            <div className="page-heading"><div><div className="eyebrow">YOUR RACE PHOTO CONTROL CENTER</div><h1>Good day, Organizer.</h1><p>Manage your race events, photo imports, and bib recognition workflow.</p></div><button className="primary-btn" onClick={() => setShowCreate(true)}>＋ Create Event</button></div>
+            <div className="stats-grid">
+              <div className="stat-card"><span className="stat-icon lime">◇</span><span className="stat-label">TOTAL EVENTS</span><strong>{events.length}</strong><small>In this workspace</small></div>
+              <div className="stat-card"><span className="stat-icon blue">▧</span><span className="stat-label">RACE CATEGORIES</span><strong>{totalCategories}</strong><small>Organizer-defined</small></div>
+              <div className="stat-card"><span className="stat-icon purple">▤</span><span className="stat-label">PHOTOS IMPORTED</span><strong>—</strong><small>Drive import not connected</small></div>
+              <div className="stat-card"><span className="stat-icon orange">⌕</span><span className="stat-label">BIBS TO REVIEW</span><strong>—</strong><small>Recognition not connected</small></div>
+            </div>
+            <section className="panel">
+              <div className="panel-heading"><div><h2>Recent events</h2><p>Your events and their current setup status.</p></div><button className="text-btn" onClick={() => setActivePage('Events')}>View all events →</button></div>
+              <EventTable events={events.slice(0, 4)} />
+            </section>
+            <section className="next-step"><div className="next-icon">✦</div><div><strong>Next up: Connect your storage</strong><p>Configure Supabase and Cloudflare R2 after the event setup flow is ready.</p></div><span className="status-pill">PLANNED</span></section>
+          </>}
+
+          {activePage === 'Events' && <>
+            <div className="page-heading"><div><div className="eyebrow">EVENT MANAGEMENT</div><h1>Your events</h1><p>Create events and define the bib rules that match each race.</p></div><button className="primary-btn" onClick={() => setShowCreate(true)}>＋ Create Event</button></div>
+            <section className="panel"><div className="panel-heading"><div><h2>All events</h2><p>{events.length} event(s) in this browser preview.</p></div></div><EventTable events={events} /></section>
+          </>}
+
+          {activePage === 'Photo Imports' && <Placeholder icon="⇧" title="Photo imports" text="Google Drive intake and Cloudflare R2 import will be added in the next development phase." />}
+          {activePage === 'BIB Review' && <Placeholder icon="⌕" title="BIB recognition review" text="Detected bibs, confidence scores, and manual corrections will appear here after the recognition worker is connected." />}
+          {activePage === 'Settings' && <Placeholder icon="⚙" title="Workspace settings" text="Supabase, Cloudflare R2, and Google Drive credentials will be configured securely here. Secret keys will never be stored in frontend code." />}
+        </div>
+      </main>
+
+      {showCreate && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setShowCreate(false); }}>
+        <form className="modal" onSubmit={createEvent}>
+          <div className="modal-head"><div><div className="eyebrow">EVENT SETUP</div><h2>Create a new event</h2><p>Start with event details, then define any race categories you need.</p></div><button type="button" className="close-btn" onClick={() => setShowCreate(false)}>×</button></div>
+          <div className="form-grid">
+            <label className="field full">Event name<input required value={eventName} onChange={e => setEventName(e.target.value)} placeholder="e.g. City Night Run 2027" /></label>
+            <label className="field">Event date<input type="date" value={eventDate} onChange={e => setEventDate(e.target.value)} /></label>
+            <label className="field">Location<input value={eventLocation} onChange={e => setEventLocation(e.target.value)} placeholder="City, Country" /></label>
+          </div>
+          <div className="category-head"><div><h3>Race categories & BIB rules</h3><p>Optional now. You can add any distance, unit, prefix, and pattern.</p></div><button type="button" className="outline-btn" onClick={addCategory}>＋ Add category</button></div>
+          <div className="category-list">{categories.map((category, index) => <div className="category-row" key={index}>
+            <label className="field">Category name<input value={category.name} onChange={e => updateCategory(index, 'name', e.target.value)} placeholder="e.g. Open Run" /></label>
+            <label className="field">Distance<input value={category.distance} onChange={e => updateCategory(index, 'distance', e.target.value)} placeholder="e.g. 5" /></label>
+            <label className="field">Unit<select value={category.unit} onChange={e => updateCategory(index, 'unit', e.target.value)}><option>KM</option><option>Mile</option><option>Other</option></select></label>
+            <label className="field">Prefix<select value={category.prefix} onChange={e => updateCategory(index, 'prefix', e.target.value)}>{'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(letter => <option key={letter}>{letter}</option>)}</select></label>
+            <label className="field pattern-field">BIB pattern<input value={category.pattern} onChange={e => updateCategory(index, 'pattern', e.target.value)} placeholder="e.g. A[0-9]{4}" /></label>
+            <button type="button" className="remove-btn" onClick={() => removeCategory(index)} aria-label="Remove category" title="Remove category">×</button>
+          </div>)}</div>
+          <div className="modal-foot"><span>Saved locally for preview only</span><button type="button" className="cancel-btn" onClick={() => setShowCreate(false)}>Cancel</button><button className="primary-btn" type="submit">Create Event →</button></div>
         </form>
-        <p className="helper">Runner search is part of the planned MVP and is not active yet.</p>
-        <div className="hero-tags"><span>Multi-runner photos</span><span>Configurable BIB formats</span><span>Self-hosted</span></div>
-      </section>
-
-      <section className="section">
-        <div className="section-heading">
-          <div className="eyebrow">BUILT FOR REAL RACE CONDITIONS</div>
-          <h2>Designed around the way races work.</h2>
-          <p>Flexible event rules, careful recognition, and a review process organizers can trust.</p>
-        </div>
-        <div className="principle-grid">
-          {principles.map((item) => (
-            <article className="principle-card" key={item.number}>
-              <span className="card-number">{item.number}</span>
-              <h3>{item.title}</h3>
-              <p>{item.description}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <footer>
-        <span> BIB Photo Finder · Early development</span>
-        <a href="https://github.com/swalsoneserviceweb-lab/bib-photo-finder" target="_blank" rel="noreferrer">Contribute on GitHub ↗</a>
-      </footer>
-    </main>
+      </div>}
+    </div>
   );
+}
+
+function EventTable({ events }) {
+  if (!events.length) return <div className="empty-state">No events yet. Create your first event to get started.</div>;
+  return <div className="table-wrap"><table className="events-table"><thead><tr><th>EVENT</th><th>DATE</th><th>LOCATION</th><th>CATEGORIES</th><th>STATUS</th></tr></thead><tbody>{events.map(event => <tr key={event.id}><td><strong>{event.name}</strong><small>Event #{String(event.id).slice(-5)}</small></td><td>{event.date || 'Not set'}</td><td>{event.location || 'Not set'}</td><td>{event.categories.length}</td><td><span className="draft-pill">{event.status}</span></td></tr>)}</tbody></table></div>;
+}
+
+function Placeholder({ icon, title, text }) {
+  return <section className="placeholder-panel"><div className="placeholder-icon">{icon}</div><div className="eyebrow">COMING IN A FUTURE PHASE</div><h1>{title}</h1><p>{text}</p></section>;
 }
 
 export default App;
