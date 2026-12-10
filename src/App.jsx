@@ -714,7 +714,7 @@ function PhotoImportsPage({ events }) {
 
         const { error: photoError } = await supabase.from('event_photos').insert({
           event_id: eventId,
-          batch_id: batch.id,
+          import_batch_id: batch.id,
           storage_key: signed.storageKey,
           original_filename: file.name,
           mime_type: file.type,
