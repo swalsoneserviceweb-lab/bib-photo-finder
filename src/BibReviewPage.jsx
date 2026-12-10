@@ -64,12 +64,45 @@ function makeOcrCandidates(words) {
       previous = next;
     }
   }
+  // Also join fragments printed on neighboring lines (for example E3 above 5612).
+  for (let i = 0; i < positioned.length; i += 1) {
+    const first = positioned[i];
+    if (first.value.length > 4) continue;
+    for (let j = 0; j < positioned.length; j += 1) {
+      if (i === j) continue;
+      const second = positioned[j];
+      if (second.value.length > 7) continue;
+      const firstHeight = Math.max(1, first.bbox.y1 - first.bbox.y0);
+      const secondHeight = Math.max(1, second.bbox.y1 - second.bbox.y0);
+      const verticalGap = Math.max(
+        0,
+        Math.max(first.bbox.y0, second.bbox.y0) - Math.min(first.bbox.y1, second.bbox.y1)
+      );
+      const horizontalOverlap = Math.max(
+        0,
+        Math.min(first.bbox.x1, second.bbox.x1) - Math.max(first.bbox.x0, second.bbox.x0)
+      );
+      const minWidth = Math.max(1, Math.min(
+        first.bbox.x1 - first.bbox.x0,
+        second.bbox.x1 - second.bbox.x0
+      ));
+      const aligned = horizontalOverlap / minWidth >= 0.25 ||
+        Math.abs(first.bbox.x0 - second.bbox.x0) <= Math.max(firstHeight, secondHeight);
+      if (verticalGap > Math.max(firstHeight, secondHeight) * 1.5 || !aligned) continue;
+      if (!/[A-Z]/.test(first.value) || !/^\d{3,7}$/.test(second.value)) continue;
+      candidates.push({
+        value: first.value + second.value,
+        confidence: Math.min(first.confidence, second.confidence),
+        bbox: null
+      });
+    }
+  }
   return candidates;
 }
 
 async function makeEnhancedImage(blob) {
   const bitmap = await createImageBitmap(blob);
-  const scale = Math.min(2, Math.max(1, 1800 / Math.max(bitmap.width, bitmap.height)));
+  const scale = Math.min(2.5, Math.max(1, 2400 / Math.max(bitmap.width, bitmap.height)));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
@@ -180,10 +213,17 @@ export default function BibReviewPage({ events }) {
       });
 
       const passes = [];
-      for (const mode of ['11', '6']) {
-        await worker.setParameters({ tessedit_pageseg_mode: mode });
-        setProgress('OCR pass ' + (passes.length + 1) + ' of 2…');
-        const result = await worker.recognize(passes.length === 0 ? photoBlob : enhancedBlob);
+      const ocrPasses = [
+        { mode: '11', image: photoBlob, label: 'original sparse-text scan' },
+        { mode: '11', image: enhancedBlob, label: 'enhanced sparse-text scan' },
+        { mode: '6', image: enhancedBlob, label: 'enhanced text-block scan' },
+        { mode: '7', image: enhancedBlob, label: 'single-line scan' },
+        { mode: '13', image: enhancedBlob, label: 'raw-line scan' }
+      ];
+      for (const pass of ocrPasses) {
+        await worker.setParameters({ tessedit_pageseg_mode: pass.mode });
+        setProgress('OCR pass ' + (passes.length + 1) + ' of ' + ocrPasses.length + ' — ' + pass.label + '…');
+        const result = await worker.recognize(pass.image);
         passes.push(result);
       }
 
@@ -269,8 +309,8 @@ export default function BibReviewPage({ events }) {
         <button type="button" className="outline-btn" onClick={refresh} disabled={loading || Boolean(workingId)}>↻ Refresh</button>
       </div>
       <div className="storage-notice">
-        <strong>Private R2 photo access · Enhanced multi-pass English OCR</strong>
-        <p>Photos are read through a short-lived secure URL. OCR runs two recognition passes, enhances image contrast, and joins nearby text fragments before matching this event’s organizer-defined rules. OCR never confirms a BIB automatically.</p>
+        <strong>Private R2 photo access · Enhanced five-pass English OCR</strong>
+        <p>Photos are read through a short-lived secure URL. OCR runs five recognition passes at different text-layout settings, enlarges and enhances the photo, and checks both nearby and vertically aligned text fragments before matching this event’s organizer-defined rules. OCR never confirms a BIB automatically.</p>
       </div>
       <section className="panel bib-review-panel">
         <div className="panel-heading"><div><h2>Choose an event</h2><p>Select an event to load photos waiting for OCR or manual review.</p></div></div>
