@@ -197,6 +197,27 @@ function App() {
     setSelectedEvent(current => current ? { ...current, [field]: value } : current);
   }
 
+  async function toggleSelectedEventPublish() {
+    if (!selectedEvent || eventDetailsBusy) return;
+    const nextPublished = selectedEvent.status !== 'Published';
+    setEventDetailsBusy(true);
+    setNotice('');
+    const { error } = await supabase.from('events')
+      .update({ is_published: nextPublished })
+      .eq('id', selectedEvent.id);
+    if (error) {
+      setNotice('Event status could not be updated: ' + error.message);
+    } else {
+      const updated = { ...selectedEvent, status: nextPublished ? 'Published' : 'Draft' };
+      setSelectedEvent(updated);
+      setEvents(current => current.map(item => item.id === updated.id ? updated : item));
+      setNotice(nextPublished
+        ? 'Event published successfully. It is now marked Public.'
+        : 'Event changed to Draft successfully. It is no longer marked Public.');
+    }
+    setEventDetailsBusy(false);
+  }
+
   async function saveSelectedEvent() {
     if (!selectedEvent || !selectedEvent.name.trim() || eventDetailsBusy) return;
     setEventDetailsBusy(true);
@@ -370,9 +391,10 @@ function App() {
             <label className="field full">Event name<input required value={selectedEvent.name} onChange={e => updateSelectedEventField('name', e.target.value)} /></label>
             <label className="field">Event date<input type="date" value={selectedEvent.date || ''} onChange={e => updateSelectedEventField('date', e.target.value)} /></label>
             <label className="field">Location<input value={selectedEvent.location || ''} onChange={e => updateSelectedEventField('location', e.target.value)} placeholder="City, Country" /></label>
-            <div className="field"><span>Status</span><strong>{selectedEvent.status}</strong></div>
+            <div className="field"><span>Visibility status</span><strong className={selectedEvent.status === 'Published' ? 'published-status' : 'draft-status'}>{selectedEvent.status === 'Published' ? 'Public' : 'Draft'}</strong></div>
             <div className="field"><span>Race categories</span><strong>{selectedEvent.categories.length}</strong></div>
             <div className="event-detail-actions">
+              <button type="button" className="publish-event-btn" disabled={eventDetailsBusy || !selectedEvent.name.trim() || (selectedEvent.status !== 'Published' && selectedEvent.categories.length === 0)} onClick={toggleSelectedEventPublish}>{eventDetailsBusy ? 'Please wait…' : selectedEvent.status === 'Published' ? 'Move to Draft' : 'Publish Event'}</button>
               <button type="button" className="primary-btn" disabled={eventDetailsBusy || !selectedEvent.name.trim()} onClick={saveSelectedEvent}>{eventDetailsBusy ? 'Please wait…' : 'Save event changes'}</button>
               <button type="button" className="delete-event-btn" disabled={eventDetailsBusy} onClick={deleteSelectedEvent}>Delete event</button>
             </div>
