@@ -387,6 +387,7 @@ function App() {
       {selectedEvent && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setSelectedEvent(null); }}>
         <section className="modal">
           <div className="modal-head"><div><div className="eyebrow">EVENT DETAILS</div><h2>{selectedEvent.name}</h2><p>Review the event setup and organizer-defined BIB rules.</p></div><button type="button" className="close-btn" onClick={() => setSelectedEvent(null)}>×</button></div>
+          {notice && <div className="notice modal-notice" role="status"><span>✓</span>{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
           <div className="form-grid event-edit-grid">
             <label className="field full">Event name<input required value={selectedEvent.name} onChange={e => updateSelectedEventField('name', e.target.value)} /></label>
             <label className="field">Event date<input type="date" value={selectedEvent.date || ''} onChange={e => updateSelectedEventField('date', e.target.value)} /></label>
