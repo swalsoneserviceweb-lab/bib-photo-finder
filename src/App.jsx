@@ -20,6 +20,52 @@ function App() {
     return () => { active = false; listener.subscription.unsubscribe(); };
   }, []);
 
+  const [workspaceLoading, setWorkspaceLoading] = useState(true);
+  const [hasWorkspace, setHasWorkspace] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState('');
+  const [workspaceName, setWorkspaceName] = useState('');
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    async function loadWorkspace() {
+      setWorkspaceLoading(true);
+      setWorkspaceError('');
+      const { data, error } = await supabase
+        .from('organizer_members')
+        .select('organizer_id')
+        .eq('user_id', session.user.id)
+        .limit(1)
+        .maybeSingle();
+      if (!active) return;
+      if (error) {
+        setWorkspaceError(error.message);
+      } else {
+        setHasWorkspace(Boolean(data));
+      }
+      setWorkspaceLoading(false);
+    }
+    loadWorkspace();
+    return () => { active = false; };
+  }, [session]);
+
+  async function createWorkspace(event) {
+    event.preventDefault();
+    if (!workspaceName.trim()) return;
+    setWorkspaceBusy(true);
+    setWorkspaceError('');
+    const { error } = await supabase.rpc('create_organizer', {
+      organizer_name: workspaceName.trim()
+    });
+    if (error) {
+      setWorkspaceError(error.message);
+    } else {
+      setHasWorkspace(true);
+    }
+    setWorkspaceBusy(false);
+  }
+
   const [events, setEvents] = useState(starterEvents);
   const [activePage, setActivePage] = useState('Overview');
   const [showCreate, setShowCreate] = useState(false);
@@ -80,6 +126,15 @@ function App() {
 
   if (authLoading) return <AuthMessage text="Checking your organizer session…" />;
   if (!session) return <AuthScreen />;
+  if (workspaceLoading) return <AuthMessage text="Checking your organizer workspace…" />;
+  if (!hasWorkspace) return <WorkspaceSetup
+    name={workspaceName}
+    setName={setWorkspaceName}
+    busy={workspaceBusy}
+    error={workspaceError}
+    onSubmit={createWorkspace}
+    email={session.user.email}
+  />;
 
   return (
     <div className="app-shell">
@@ -155,6 +210,19 @@ function App() {
   );
 }
 
+function WorkspaceSetup({ name, setName, busy, error, onSubmit, email }) {
+  return (
+    <div className="auth-screen"><form className="auth-card" onSubmit={onSubmit}>
+      <div className="brand-mark auth-mark">B</div><div className="eyebrow">FIRST-TIME SETUP</div>
+      <h1>Create your organizer workspace</h1>
+      <p className="auth-intro">Your account is signed in as {email}. Give your organization a name to create its private workspace.</p>
+      <label className="field">Organizer / organization name<input required value={name} onChange={e => setName(e.target.value)} placeholder="e.g. City Run Organizer" /></label>
+      {error && <div className="auth-error" role="alert">Workspace setup failed: {error}</div>}
+      <button className="primary-btn auth-submit" type="submit" disabled={busy}>{busy ? 'Creating workspace…' : 'Create workspace →'}</button>
+      <small className="auth-footnote">Your workspace is private to its authorized organizer members.</small>
+    </form></div>
+  );
+}
 function AuthMessage({ text }) {
   return <div className="auth-screen"><div className="auth-card"><div className="brand-mark auth-mark">B</div><h1>BIB Photo Finder</h1><p>{text}</p></div></div>;
 }
