@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { supabase } from './lib/supabase';
 
 const starterEvents = [
   { id: 1, name: 'Demo City Marathon 2027', date: '2027-01-24', location: 'Yangon, Myanmar', status: 'Draft', categories: [{ name: 'Full Marathon', distance: '42', unit: 'KM', prefix: 'A', pattern: 'A[0-9]{4}' }, { name: 'Half Marathon', distance: '21', unit: 'KM', prefix: 'B', pattern: 'B[0-9]{4}' }] },
@@ -13,6 +14,27 @@ function App() {
   const [eventLocation, setEventLocation] = useState('');
   const [categories, setCategories] = useState([{ name: '', distance: '', unit: 'KM', prefix: 'A', pattern: '' }]);
   const [notice, setNotice] = useState('');
+  const [supabaseStatus, setSupabaseStatus] = useState({ state: 'checking', message: 'Checking Supabase connection…' });
+
+  useEffect(() => {
+    let active = true;
+    async function checkSupabase() {
+      try {
+        const { error } = await supabase.from('events').select('id').limit(1);
+        if (!active) return;
+        if (error) {
+          setSupabaseStatus({ state: 'warning', message: error.code === '42P01' ? 'Supabase responded, but the events table was not found. Check the SQL setup.' : 'Supabase responded, but table access is restricted. Organizer sign-in and permissions are the next step.' });
+          return;
+        }
+        setSupabaseStatus({ state: 'connected', message: 'Supabase API and events table are reachable. Sign in is required before organizer data can be loaded.' });
+      } catch {
+        if (!active) return;
+        setSupabaseStatus({ state: 'error', message: 'Could not reach Supabase. Check the Project URL, Publishable Key, and internet connection.' });
+      }
+    }
+    checkSupabase();
+    return () => { active = false; };
+  }, []);
 
   const totalCategories = useMemo(() => events.reduce((sum, event) => sum + event.categories.length, 0), [events]);
 
@@ -61,6 +83,10 @@ function App() {
 
         <div className="page-content">
           {notice && <div className="notice"><span>✓</span>{notice}<button onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
+          <div role="status" style={{ marginBottom: 20, padding: "13px 16px", borderRadius: 12, border: "1px solid #dce4e8", background: "#fff", color: "#26343b", fontSize: 13 }}>
+            <strong style={{ marginRight: 8 }}>{supabaseStatus.state === "checking" ? "Checking" : supabaseStatus.state === "connected" ? "Supabase reachable" : supabaseStatus.state === "warning" ? "Supabase access check" : "Supabase connection issue"}</strong>
+            {supabaseStatus.message}
+          </div>
 
           {activePage === 'Overview' && <>
             <div className="page-heading"><div><div className="eyebrow">YOUR RACE PHOTO CONTROL CENTER</div><h1>Good day, Organizer.</h1><p>Manage your race events, photo imports, and bib recognition workflow.</p></div><button className="primary-btn" onClick={() => setShowCreate(true)}>＋ Create Event</button></div>
