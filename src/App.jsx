@@ -6,6 +6,20 @@ const starterEvents = [
 ];
 
 function App() {
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (active) { setSession(data.session); setAuthLoading(false); }
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setAuthLoading(false);
+    });
+    return () => { active = false; listener.subscription.unsubscribe(); };
+  }, []);
+
   const [events, setEvents] = useState(starterEvents);
   const [activePage, setActivePage] = useState('Overview');
   const [showCreate, setShowCreate] = useState(false);
@@ -64,6 +78,9 @@ function App() {
     setNotice('Event created in this browser preview. Connect Supabase to save it permanently.');
   }
 
+  if (authLoading) return <AuthMessage text="Checking your organizer session…" />;
+  if (!session) return <AuthScreen />;
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -79,7 +96,7 @@ function App() {
       </aside>
 
       <main className="main-area">
-        <header className="topbar"><div><span className="breadcrumb">Workspace</span><span className="crumb-sep">/</span><strong>{activePage}</strong></div><a href="https://github.com/swalsoneserviceweb-lab/bib-photo-finder" target="_blank" rel="noreferrer" className="top-github">GitHub ↗</a></header>
+        <header className="topbar"><div><span className="breadcrumb">Workspace</span><span className="crumb-sep">/</span><strong>{activePage}</strong></div><div className="top-actions"><span className="signed-in-email">{session.user.email}</span><button className="signout-btn" onClick={async () => { await supabase.auth.signOut(); }}>Sign out</button><a href="https://github.com/swalsoneserviceweb-lab/bib-photo-finder" target="_blank" rel="noreferrer" className="top-github">GitHub ↗</a></div></header>
 
         <div className="page-content">
           {notice && <div className="notice"><span>✓</span>{notice}<button onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
@@ -138,6 +155,51 @@ function App() {
   );
 }
 
+function AuthMessage({ text }) {
+  return <div className="auth-screen"><div className="auth-card"><div className="brand-mark auth-mark">B</div><h1>BIB Photo Finder</h1><p>{text}</p></div></div>;
+}
+
+function AuthScreen() {
+  const [mode, setMode] = useState('signup');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  async function submit(event) {
+    event.preventDefault(); setBusy(true); setMessage(''); setError('');
+    try {
+      if (mode === 'signup') {
+        const { data, error: authError } = await supabase.auth.signUp({ email: email.trim(), password, options: { data: { organizer_name: name.trim() } } });
+        if (authError) throw authError;
+        setMessage(data.session ? 'Account created. Your organizer workspace setup is next.' : 'Account request received. Check your email and confirm your address, then return here to sign in.');
+      } else {
+        const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (authError) throw authError;
+      }
+    } catch (err) { setError(err.message || 'Authentication failed. Please try again.'); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
+      <div className="brand-mark auth-mark">B</div><div className="eyebrow">ORGANIZER WORKSPACE</div>
+      <h1>{mode === 'signup' ? 'Create your account' : 'Welcome back'}</h1>
+      <p className="auth-intro">Sign in to manage your race events and BIB photo workflow.</p>
+      <div className="auth-tabs">
+        <button type="button" className={mode === 'signup' ? 'auth-tab active' : 'auth-tab'} onClick={() => { setMode('signup'); setMessage(''); setError(''); }}>Create account</button>
+        <button type="button" className={mode === 'signin' ? 'auth-tab active' : 'auth-tab'} onClick={() => { setMode('signin'); setMessage(''); setError(''); }}>Sign in</button>
+      </div>
+      {mode === 'signup' && <label className="field">Organizer / organization name<input required value={name} onChange={e => setName(e.target.value)} placeholder="e.g. City Run Organizer" /></label>}
+      <label className="field">Email address<input required type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" /></label>
+      <label className="field">Password<input required type="password" minLength={6} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 6 characters" /></label>
+      {error && <div className="auth-error" role="alert">{error}</div>}
+      {message && <div className="auth-message" role="status">{message}</div>}
+      <button className="primary-btn auth-submit" type="submit" disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Sign in'} →</button>
+      <small className="auth-footnote">Your account is stored in your own Supabase project. Never share your password with anyone.</small>
+    </form></div>
+  );
+}
 function EventTable({ events }) {
   if (!events.length) return <div className="empty-state">No events yet. Create your first event to get started.</div>;
   return <div className="table-wrap"><table className="events-table"><thead><tr><th>EVENT</th><th>DATE</th><th>LOCATION</th><th>CATEGORIES</th><th>STATUS</th></tr></thead><tbody>{events.map(event => <tr key={event.id}><td><strong>{event.name}</strong><small>Event #{String(event.id).slice(-5)}</small></td><td>{event.date || 'Not set'}</td><td>{event.location || 'Not set'}</td><td>{event.categories.length}</td><td><span className="draft-pill">{event.status}</span></td></tr>)}</tbody></table></div>;
