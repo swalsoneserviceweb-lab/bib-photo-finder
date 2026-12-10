@@ -7,7 +7,7 @@ const PAGE_SIZE = 30;
 function matchesOrganizerRule(value, category) {
   const candidate = String(value || '').trim().toUpperCase();
   if (!candidate) return false;
-  const pattern = String(category.bib_pattern || '').trim();
+  const pattern = String(category.pattern || '').trim();
   if (pattern) {
     try {
       const regex = new RegExp(pattern, 'i');
@@ -17,7 +17,7 @@ function matchesOrganizerRule(value, category) {
       return false;
     }
   }
-  const prefix = String(category.bib_prefix || '').trim().toUpperCase();
+  const prefix = String(category.prefix || '').trim().toUpperCase();
   return Boolean(prefix && candidate.startsWith(prefix) &&
     candidate.length > prefix.length && /\d/.test(candidate));
 }
