@@ -76,6 +76,7 @@ function App() {
   const [eventLocation, setEventLocation] = useState('');
   const [categories, setCategories] = useState([{ name: '', distance: '', unit: 'KM', prefix: 'A', pattern: '' }]);
   const [notice, setNotice] = useState('');
+  const [eventNotice, setEventNotice] = useState('');
   const [supabaseStatus, setSupabaseStatus] = useState({ state: 'checking', message: 'Checking Supabase connection…' });
 
   useEffect(() => {
@@ -221,19 +222,19 @@ function App() {
   async function saveSelectedEvent() {
     if (!selectedEvent || !selectedEvent.name.trim() || eventDetailsBusy) return;
     setEventDetailsBusy(true);
-    setNotice('');
+    setEventNotice('');
     const { error } = await supabase.from('events').update({
       name: selectedEvent.name.trim(),
       event_date: selectedEvent.date || null,
       location: selectedEvent.location.trim() || null
     }).eq('id', selectedEvent.id);
     if (error) {
-      setNotice('Event could not be updated: ' + error.message);
+      setEventNotice('Event could not be updated: ' + error.message);
     } else {
       const saved = { ...selectedEvent, name: selectedEvent.name.trim(), location: selectedEvent.location.trim() };
       setSelectedEvent(saved);
       setEvents(current => current.map(item => item.id === saved.id ? saved : item));
-      setNotice('Event details updated successfully.');
+      setEventNotice('✓ Event details updated successfully.');
     }
     setEventDetailsBusy(false);
   }
@@ -387,7 +388,7 @@ function App() {
       {selectedEvent && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setSelectedEvent(null); }}>
         <section className="modal">
           <div className="modal-head"><div><div className="eyebrow">EVENT DETAILS</div><h2>{selectedEvent.name}</h2><p>Review the event setup and organizer-defined BIB rules.</p></div><button type="button" className="close-btn" onClick={() => setSelectedEvent(null)}>×</button></div>
-          {notice && <div className="notice modal-notice" role="status"><span>✓</span>{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
+          {eventNotice && <div className="notice modal-notice" role="status">{eventNotice}<button type="button" onClick={() => setEventNotice('')} aria-label="Dismiss">×</button></div>}
           <div className="form-grid event-edit-grid">
             <label className="field full">Event name<input required value={selectedEvent.name} onChange={e => updateSelectedEventField('name', e.target.value)} /></label>
             <label className="field">Event date<input type="date" value={selectedEvent.date || ''} onChange={e => updateSelectedEventField('date', e.target.value)} /></label>
