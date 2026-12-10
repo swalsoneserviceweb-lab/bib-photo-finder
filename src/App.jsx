@@ -77,16 +77,21 @@ function App() {
   const [supabaseStatus, setSupabaseStatus] = useState({ state: 'checking', message: 'Checking Supabase connection…' });
 
   useEffect(() => {
+    if (!session) {
+      setSupabaseStatus({ state: 'checking', message: 'Sign in to check your organizer database access.' });
+      return;
+    }
     let active = true;
     async function checkSupabase() {
+      setSupabaseStatus({ state: 'checking', message: 'Checking Supabase access for your signed-in account…' });
       try {
         const { error } = await supabase.from('events').select('id').limit(1);
         if (!active) return;
         if (error) {
-          setSupabaseStatus({ state: 'warning', message: error.code === '42P01' ? 'Supabase responded, but the events table was not found. Check the SQL setup.' : 'Supabase responded, but table access is restricted. Organizer sign-in and permissions are the next step.' });
+          setSupabaseStatus({ state: 'warning', message: error.code === '42P01' ? 'Supabase is reachable, but the events table was not found. Check the SQL setup.' : 'You are signed in, but this account cannot access the events table yet. Please check its table permissions and RLS policy.' });
           return;
         }
-        setSupabaseStatus({ state: 'connected', message: 'Supabase API and events table are reachable. Sign in is required before organizer data can be loaded.' });
+        setSupabaseStatus({ state: 'connected', message: 'Supabase is connected. Your signed-in account can access the events table.' });
       } catch {
         if (!active) return;
         setSupabaseStatus({ state: 'error', message: 'Could not reach Supabase. Check the Project URL, Publishable Key, and internet connection.' });
@@ -94,7 +99,7 @@ function App() {
     }
     checkSupabase();
     return () => { active = false; };
-  }, []);
+  }, [session]);
 
   const totalCategories = useMemo(() => events.reduce((sum, event) => sum + event.categories.length, 0), [events]);
 
@@ -155,7 +160,7 @@ function App() {
 
         <div className="page-content">
           {notice && <div className="notice"><span>✓</span>{notice}<button onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
-          <div role="status" style={{ marginBottom: 20, padding: "13px 16px", borderRadius: 12, border: "1px solid #dce4e8", background: "#fff", color: "#26343b", fontSize: 13 }}>
+          <div role="status" style={{ marginBottom: 20, padding: "13px 16px", borderRadius: 12, border: "1px solid #dce4e8", background: "#fff", color: "#26343b", fontSize: 15, lineHeight: 1.6 }}>
             <strong style={{ marginRight: 8 }}>{supabaseStatus.state === "checking" ? "Checking" : supabaseStatus.state === "connected" ? "Supabase reachable" : supabaseStatus.state === "warning" ? "Supabase access check" : "Supabase connection issue"}</strong>
             {supabaseStatus.message}
           </div>
