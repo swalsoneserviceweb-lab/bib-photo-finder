@@ -50,3 +50,11 @@
   .side-link,.side-link.active{font-size:0}
   .page-heading p,.panel-heading p{font-size:14px}
 }
+
+/* Event edit and delete controls */
+.event-edit-grid .field strong{display:block;color:#e7edf5;font-size:14px;padding:10px 0}
+.event-detail-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px;padding-top:8px;border-top:1px solid #2a3c52}
+.event-detail-actions button{min-height:40px}
+.delete-event-btn{border:1px solid #a34d57;background:#48232b;color:#ffd5d9;border-radius:7px;padding:10px 16px;font-size:14px;font-weight:700}
+.delete-event-btn:hover{background:#65303a;border-color:#e17a83}
+.event-detail-actions button:disabled{opacity:.55;cursor:wait}
