@@ -192,12 +192,16 @@ export default function BibReviewPage({ events }) {
 
       const allCandidates = passes.flatMap(result => makeOcrCandidates(result.data.words || []));
       const candidates = new Map();
+      let partialCount = 0;
       for (const word of allCandidates) {
         const matchingCategories = categories.filter(category => matchesOrganizerRule(word.value, category));
-        if (!matchingCategories.length) continue;
+        const isPossiblePartial = !matchingCategories.length &&
+          /^\\d{3,7}$/.test(word.value) &&
+          word.confidence >= 0.35;
+        if (!matchingCategories.length && !isPossiblePartial) continue;
         const previous = candidates.get(word.value);
         if (!previous || word.confidence > previous.confidence) {
-          candidates.set(word.value, { ...word });
+          candidates.set(word.value, { ...word, isPartial: isPossiblePartial });
         }
       }
 
@@ -216,11 +220,14 @@ export default function BibReviewPage({ events }) {
           bib_number: item.value,
           confidence: item.confidence,
           source: 'ocr',
-          status: 'needs_review'
+          status: 'needs_review',
+          isPartial: Boolean(item.isPartial)
         }));
+      partialCount = rows.filter(item => item.isPartial).length;
 
       if (rows.length) {
-        const { error: insertError } = await supabase.from('photo_bib_numbers').insert(rows);
+        const databaseRows = rows.map(({ isPartial, ...row }) => row);
+        const { error: insertError } = await supabase.from('photo_bib_numbers').insert(databaseRows);
         if (insertError) throw new Error('OCR completed, but BIB suggestions could not be saved: ' + insertError.message);
       }
 
@@ -231,8 +238,9 @@ export default function BibReviewPage({ events }) {
       if (photoUpdateError) throw new Error('BIB suggestions were saved, but photo status could not be updated: ' + photoUpdateError.message);
 
       setMessage(rows.length
-        ? 'OCR finished. ' + rows.length + ' BIB suggestion(s) saved as Needs Review. Please verify each one.'
-        : 'OCR finished, but no BIB number matched this event’s configured rules. The photo remains in the review list; check the OCR text and review it manually.');
+        ? 'OCR finished. ' + rows.length + ' suggestion(s) saved as Needs Review. ' +
+          partialCount + ' possible partial number(s) did not match the event BIB rules; check the missing prefix or digits manually. No suggestion was auto-confirmed.'
+        : 'OCR finished, but no BIB number or possible partial number passed the review filters. The photo remains in the review list; check the OCR text manually.');
       await refresh();
     } catch (err) {
       await supabase.from('event_photos')
@@ -297,11 +305,11 @@ export default function BibReviewPage({ events }) {
         <pre>{ocrText}</pre>
       </section>}
       <section className="panel ocr-result-panel">
-        <div className="panel-heading"><div><h2>Recent BIB Suggestions</h2><p>These are unconfirmed OCR readings and must be checked by an organizer.</p></div></div>
+        <div className="panel-heading"><div><h2>Recent BIB Suggestions</h2><p>These are unconfirmed OCR readings. Numbers that do not match the event rules may be incomplete reads; check for missing prefixes or digits before confirming.</p></div></div>
         {recognized.length === 0
           ? <div className="empty-state">No BIB suggestions have been saved for this event yet. Run OCR on a photo, then click Refresh if needed.</div>
           : <div className="table-wrap"><table className="events-table"><thead><tr><th>BIB NUMBER</th><th>SOURCE</th><th>CONFIDENCE</th><th>REVIEW STATUS</th></tr></thead><tbody>
-              {recognized.map(item => <tr key={item.id}><td><strong>{item.bib_number}</strong></td><td>{item.source}</td><td>{item.confidence == null ? '—' : Math.round(Number(item.confidence) * 100) + '%'}</td><td><span className="draft-pill">{item.status.replace('_', ' ')}</span></td></tr>)}
+              {recognized.map(item => <tr key={item.id}><td><strong>{item.bib_number}</strong></td><td>{item.source}</td><td>{item.confidence == null ? '—' : Math.round(Number(item.confidence) * 100) + '%'}</td><td><span className="draft-pill">{item.status.replace('_', ' ')}</span>{!categories.some(category => matchesOrganizerRule(item.bib_number, category)) && /^\\d{3,7}$/.test(item.bib_number) && <small className="muted-text">Possible partial — check BIB prefix</small>}</td></tr>)}
             </tbody></table></div>}
       </section>
     </>
