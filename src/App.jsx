@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from './lib/supabase';
+import BibReviewPage from './BibReviewPage';
 
 function App() {
   const [session, setSession] = useState(null);
@@ -352,7 +353,7 @@ function App() {
         {['Overview', 'Events', 'Photo Imports', 'BIB Review', 'Settings'].map(item => (
           <button key={item} className={activePage === item ? 'side-link active' : 'side-link'} onClick={() => { setActivePage(item); setNotice(''); }}>
             <span className="side-icon">{({ Overview: '▦', Events: '◇', 'Photo Imports': '⇧', 'BIB Review': '⌕', Settings: '⚙' })[item]}</span>{item}
-            {item === 'BIB Review' && <span className="side-soon">SOON</span>}
+            
           </button>
         ))}
         <div className="sidebar-bottom"><div className="workspace-avatar">O</div><div><strong>Organizer workspace</strong><small>Local preview · Not connected</small></div></div>
@@ -389,7 +390,7 @@ function App() {
           </>}
 
           {activePage === 'Photo Imports' && <PhotoImportsPage events={events} />}
-          {activePage === 'BIB Review' && <Placeholder icon="⌕" title="BIB recognition review" text="Detected bibs, confidence scores, and manual corrections will appear here after the recognition worker is connected." />}
+          {activePage === 'BIB Review' && <BibReviewPage events={events} />}
           {activePage === 'Settings' && <Placeholder icon="⚙" title="Workspace settings" text="Supabase, Cloudflare R2, and Google Drive credentials will be configured securely here. Secret keys will never be stored in frontend code." />}
         </div>
       </main>
