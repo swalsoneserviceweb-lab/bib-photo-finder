@@ -68,6 +68,8 @@ function App() {
   const [activePage, setActivePage] = useState('Overview');
   const [showCreate, setShowCreate] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState(null);
+  const [categoryBusy, setCategoryBusy] = useState(false);
+  const [newDetailCategory, setNewDetailCategory] = useState({ name: '', distance: '', unit: 'KM', prefix: 'A', pattern: '' });
   const [eventName, setEventName] = useState('');
   const [eventDate, setEventDate] = useState('');
   const [eventLocation, setEventLocation] = useState('');
@@ -190,6 +192,63 @@ function App() {
     setShowCreate(false); setActivePage('Events'); setNotice(categoryNotice); setEventBusy(false);
   }
 
+  function updateSelectedCategoryField(categoryId, field, value) {
+    setSelectedEvent(current => current ? ({
+      ...current,
+      categories: current.categories.map(category => category.id === categoryId ? { ...category, [field]: value } : category)
+    }) : current);
+  }
+
+  async function saveSelectedCategory(category) {
+    if (!category.name.trim() || categoryBusy) return;
+    setCategoryBusy(true); setNotice('');
+    const { error } = await supabase.from('event_categories').update({
+      name: category.name.trim(), distance: String(category.distance || '').trim() || null,
+      unit: category.unit, bib_prefix: category.prefix, bib_pattern: String(category.pattern || '').trim() || null
+    }).eq('id', category.id);
+    if (error) setNotice('Category could not be updated: ' + error.message);
+    else {
+      setNotice('Race category updated successfully.');
+      setEvents(current => current.map(event => event.id === selectedEvent.id ? { ...event, categories: selectedEvent.categories } : event));
+    }
+    setCategoryBusy(false);
+  }
+
+  async function addSelectedCategory(event) {
+    event.preventDefault();
+    if (!selectedEvent || !newDetailCategory.name.trim() || categoryBusy) return;
+    setCategoryBusy(true); setNotice('');
+    const { data, error } = await supabase.from('event_categories').insert({
+      event_id: selectedEvent.id, name: newDetailCategory.name.trim(),
+      distance: String(newDetailCategory.distance || '').trim() || null,
+      unit: newDetailCategory.unit, bib_prefix: newDetailCategory.prefix,
+      bib_pattern: newDetailCategory.pattern.trim() || null
+    }).select('id, name, distance, unit, bib_prefix, bib_pattern').single();
+    if (error) setNotice('Category could not be added: ' + error.message);
+    else {
+      const category = { id: data.id, name: data.name, distance: data.distance || '', unit: data.unit || 'KM', prefix: data.bib_prefix || 'A', pattern: data.bib_pattern || '' };
+      setSelectedEvent(current => ({ ...current, categories: [...current.categories, category] }));
+      setEvents(current => current.map(item => item.id === selectedEvent.id ? { ...item, categories: [...item.categories, category] } : item));
+      setNewDetailCategory({ name: '', distance: '', unit: 'KM', prefix: 'A', pattern: '' });
+      setNotice('Race category added successfully.');
+    }
+    setCategoryBusy(false);
+  }
+
+  async function deleteSelectedCategory(category) {
+    if (!selectedEvent || categoryBusy) return;
+    if (!window.confirm('Delete the "' + category.name + '" category? This cannot be undone.')) return;
+    setCategoryBusy(true); setNotice('');
+    const { error } = await supabase.from('event_categories').delete().eq('id', category.id);
+    if (error) setNotice('Category could not be deleted: ' + error.message);
+    else {
+      setSelectedEvent(current => ({ ...current, categories: current.categories.filter(item => item.id !== category.id) }));
+      setEvents(current => current.map(item => item.id === selectedEvent.id ? { ...item, categories: item.categories.filter(item => item.id !== category.id) } : item));
+      setNotice('Race category deleted successfully.');
+    }
+    setCategoryBusy(false);
+  }
+
   if (authLoading) return <AuthMessage text="Checking your organizer session…" />;
   if (!session) return <AuthScreen />;
   if (workspaceLoading) return <AuthMessage text="Checking your organizer workspace…" />;
@@ -261,9 +320,28 @@ function App() {
             <div className="field"><span>Status</span><strong>{selectedEvent.status}</strong></div>
             <div className="field"><span>Race categories</span><strong>{selectedEvent.categories.length}</strong></div>
           </div>
-          <div className="category-head"><div><h3>Race categories & BIB rules</h3><p>Configured categories for this event.</p></div></div>
-          {selectedEvent.categories.length ? <div className="table-wrap"><table className="events-table"><thead><tr><th>CATEGORY</th><th>DISTANCE</th><th>PREFIX</th><th>BIB PATTERN</th></tr></thead><tbody>{selectedEvent.categories.map(category => <tr key={category.id}><td><strong>{category.name}</strong></td><td>{category.distance ? `${category.distance} ${category.unit}` : 'Not set'}</td><td>{category.prefix}</td><td><code>{category.pattern || 'Not set'}</code></td></tr>)}</tbody></table></div> : <div className="empty-state">No race categories have been added to this event.</div>}
-          <div className="modal-foot"><span>Read from your Supabase workspace</span><button type="button" className="cancel-btn" onClick={() => setSelectedEvent(null)}>Close</button></div>
+          <div className="category-head"><div><h3>Race categories & BIB rules</h3><p>Edit existing categories, add new ones, or remove categories for this event.</p></div></div>
+          {selectedEvent.categories.length ? <div className="category-list">{selectedEvent.categories.map(category => <div className="category-row" key={category.id}>
+            <label className="field">Category name<input value={category.name} onChange={e => updateSelectedCategoryField(category.id, 'name', e.target.value)} /></label>
+            <label className="field">Distance<input value={category.distance} onChange={e => updateSelectedCategoryField(category.id, 'distance', e.target.value)} placeholder="e.g. 10" /></label>
+            <label className="field">Unit<select value={category.unit} onChange={e => updateSelectedCategoryField(category.id, 'unit', e.target.value)}><option>KM</option><option>Mile</option><option>Other</option></select></label>
+            <label className="field">Prefix<select value={category.prefix} onChange={e => updateSelectedCategoryField(category.id, 'prefix', e.target.value)}>{'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(letter => <option key={letter}>{letter}</option>)}</select></label>
+            <label className="field pattern-field">BIB pattern<input value={category.pattern} onChange={e => updateSelectedCategoryField(category.id, 'pattern', e.target.value)} placeholder="e.g. A[0-9]{4}" /></label>
+            <button type="button" className="outline-btn" disabled={categoryBusy} onClick={() => saveSelectedCategory(category)}>Save</button>
+            <button type="button" className="remove-btn" disabled={categoryBusy} onClick={() => deleteSelectedCategory(category)} aria-label="Delete category" title="Delete category">×</button>
+          </div>)}</div> : <div className="empty-state">No race categories have been added to this event.</div>}
+          <form className="category-list" onSubmit={addSelectedCategory}>
+            <div className="category-head"><div><h3>Add a category</h3><p>Distance, unit, prefix, and BIB pattern are configurable.</p></div></div>
+            <div className="category-row">
+              <label className="field">Category name<input required value={newDetailCategory.name} onChange={e => setNewDetailCategory(current => ({ ...current, name: e.target.value }))} placeholder="e.g. Half Marathon" /></label>
+              <label className="field">Distance<input value={newDetailCategory.distance} onChange={e => setNewDetailCategory(current => ({ ...current, distance: e.target.value }))} placeholder="e.g. 21" /></label>
+              <label className="field">Unit<select value={newDetailCategory.unit} onChange={e => setNewDetailCategory(current => ({ ...current, unit: e.target.value }))}><option>KM</option><option>Mile</option><option>Other</option></select></label>
+              <label className="field">Prefix<select value={newDetailCategory.prefix} onChange={e => setNewDetailCategory(current => ({ ...current, prefix: e.target.value }))}>{'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(letter => <option key={letter}>{letter}</option>)}</select></label>
+              <label className="field pattern-field">BIB pattern<input value={newDetailCategory.pattern} onChange={e => setNewDetailCategory(current => ({ ...current, pattern: e.target.value }))} placeholder="e.g. B[0-9]{4}" /></label>
+              <button className="primary-btn" type="submit" disabled={categoryBusy}>{categoryBusy ? 'Saving…' : '＋ Add category'}</button>
+            </div>
+          </form>
+          <div className="modal-foot"><span>Changes are saved to Supabase</span><button type="button" className="cancel-btn" onClick={() => setSelectedEvent(null)}>Close</button></div>
         </section>
       </div>}
 
