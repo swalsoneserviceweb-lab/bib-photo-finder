@@ -196,7 +196,7 @@ export default function BibReviewPage({ events }) {
       for (const word of allCandidates) {
         const matchingCategories = categories.filter(category => matchesOrganizerRule(word.value, category));
         const isPossiblePartial = !matchingCategories.length &&
-          /^\\d{3,7}$/.test(word.value) &&
+          /^\d{3,7}$/.test(word.value) &&
           word.confidence >= 0.35;
         if (!matchingCategories.length && !isPossiblePartial) continue;
         const previous = candidates.get(word.value);
@@ -309,7 +309,7 @@ export default function BibReviewPage({ events }) {
         {recognized.length === 0
           ? <div className="empty-state">No BIB suggestions have been saved for this event yet. Run OCR on a photo, then click Refresh if needed.</div>
           : <div className="table-wrap"><table className="events-table"><thead><tr><th>BIB NUMBER</th><th>SOURCE</th><th>CONFIDENCE</th><th>REVIEW STATUS</th></tr></thead><tbody>
-              {recognized.map(item => <tr key={item.id}><td><strong>{item.bib_number}</strong></td><td>{item.source}</td><td>{item.confidence == null ? '—' : Math.round(Number(item.confidence) * 100) + '%'}</td><td><span className="draft-pill">{item.status.replace('_', ' ')}</span>{!categories.some(category => matchesOrganizerRule(item.bib_number, category)) && /^\\d{3,7}$/.test(item.bib_number) && <small className="muted-text">Possible partial — check BIB prefix</small>}</td></tr>)}
+              {recognized.map(item => <tr key={item.id}><td><strong>{item.bib_number}</strong></td><td>{item.source}</td><td>{item.confidence == null ? '—' : Math.round(Number(item.confidence) * 100) + '%'}</td><td><span className="draft-pill">{item.status.replace('_', ' ')}</span>{!categories.some(category => matchesOrganizerRule(item.bib_number, category)) && /^\d{3,7}$/.test(item.bib_number) && <small className="muted-text">Possible partial — check BIB prefix</small>}</td></tr>)}
             </tbody></table></div>}
       </section>
     </>
