@@ -197,7 +197,7 @@ export default function BibReviewPage({ events }) {
         const matchingCategories = categories.filter(category => matchesOrganizerRule(word.value, category));
         const isPossiblePartial = !matchingCategories.length &&
           /^\d{3,7}$/.test(word.value) &&
-          word.confidence >= 0.35;
+          word.confidence >= 0.10;
         if (!matchingCategories.length && !isPossiblePartial) continue;
         const previous = candidates.get(word.value);
         if (!previous || word.confidence > previous.confidence) {
