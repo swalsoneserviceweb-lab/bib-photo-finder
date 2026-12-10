@@ -4,6 +4,12 @@ import { supabase } from './lib/supabase';
 function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [publicSlug, setPublicSlug] = useState(() => window.location.hash.startsWith('#event/') ? decodeURIComponent(window.location.hash.slice(7)) : '');
+  useEffect(() => {
+    const syncPublicRoute = () => setPublicSlug(window.location.hash.startsWith('#event/') ? decodeURIComponent(window.location.hash.slice(7)) : '');
+    window.addEventListener('hashchange', syncPublicRoute);
+    return () => window.removeEventListener('hashchange', syncPublicRoute);
+  }, []);
   useEffect(() => {
     let active = true;
     supabase.auth.getSession().then(({ data }) => {
@@ -118,7 +124,7 @@ function App() {
         setNotice('Could not load events: ' + error.message);
       } else {
         setEvents((data || []).map(row => ({
-          id: row.id, name: row.name, date: row.event_date || '', location: row.location || '',
+          id: row.id, slug: row.slug, name: row.name, date: row.event_date || '', location: row.location || '',
           status: row.is_published ? 'Published' : 'Draft',
           categories: (row.event_categories || []).map(category => ({
             id: category.id, name: category.name, distance: category.distance || '',
@@ -183,7 +189,7 @@ function App() {
     const { data: savedCategories } = await supabase.from('event_categories')
       .select('id, name, distance, unit, bib_prefix, bib_pattern').eq('event_id', createdEvent.id);
     setEvents(current => [{
-      id: createdEvent.id, name: eventName.trim(), date: eventDate, location: eventLocation.trim(),
+      id: createdEvent.id, slug, name: eventName.trim(), date: eventDate, location: eventLocation.trim(),
       status: 'Draft', categories: (savedCategories || []).map(category => ({
         id: category.id, name: category.name, distance: category.distance || '', unit: category.unit || 'KM',
         prefix: category.bib_prefix || 'A', pattern: category.bib_pattern || ''
@@ -202,19 +208,19 @@ function App() {
     if (!selectedEvent || eventDetailsBusy) return;
     const nextPublished = selectedEvent.status !== 'Published';
     setEventDetailsBusy(true);
-    setNotice('');
+    setEventNotice('');
     const { error } = await supabase.from('events')
       .update({ is_published: nextPublished })
       .eq('id', selectedEvent.id);
     if (error) {
-      setNotice('Event status could not be updated: ' + error.message);
+      setEventNotice('Event status could not be updated: ' + error.message);
     } else {
       const updated = { ...selectedEvent, status: nextPublished ? 'Published' : 'Draft' };
       setSelectedEvent(updated);
       setEvents(current => current.map(item => item.id === updated.id ? updated : item));
-      setNotice(nextPublished
-        ? 'Event published successfully. It is now marked Public.'
-        : 'Event changed to Draft successfully. It is no longer marked Public.');
+      setEventNotice(nextPublished
+        ? '✓ Event published successfully. It is now marked Public.'
+        : '✓ Event changed to Draft successfully. It is no longer marked Public.');
     }
     setEventDetailsBusy(false);
   }
@@ -323,6 +329,8 @@ function App() {
     setCategoryBusy(false);
   }
 
+  if (publicSlug) return <PublicEventPage slug={publicSlug} />;
+
   if (authLoading) return <AuthMessage text="Checking your organizer session…" />;
   if (!session) return <AuthScreen />;
   if (workspaceLoading) return <AuthMessage text="Checking your organizer workspace…" />;
@@ -389,6 +397,10 @@ function App() {
         <section className="modal">
           <div className="modal-head"><div><div className="eyebrow">EVENT DETAILS</div><h2>{selectedEvent.name}</h2><p>Review the event setup and organizer-defined BIB rules.</p></div><button type="button" className="close-btn" onClick={() => setSelectedEvent(null)}>×</button></div>
           {eventNotice && <div className="notice modal-notice" role="status">{eventNotice}<button type="button" onClick={() => setEventNotice('')} aria-label="Dismiss">×</button></div>}
+          {selectedEvent.status === 'Published' && selectedEvent.slug && <div className="public-share-panel">
+            <div><strong>Public event page</strong><p>Share this link with runners and visitors.</p><a href={window.location.href.split('#')[0] + '#event/' + encodeURIComponent(selectedEvent.slug)} target="_blank" rel="noreferrer">{window.location.href.split('#')[0] + '#event/' + encodeURIComponent(selectedEvent.slug)}</a></div>
+            <button type="button" className="outline-btn" onClick={() => navigator.clipboard?.writeText(window.location.href.split('#')[0] + '#event/' + encodeURIComponent(selectedEvent.slug))}>Copy link</button>
+          </div>}
           <div className="form-grid event-edit-grid">
             <label className="field full">Event name<input required value={selectedEvent.name} onChange={e => updateSelectedEventField('name', e.target.value)} /></label>
             <label className="field">Event date<input type="date" value={selectedEvent.date || ''} onChange={e => updateSelectedEventField('date', e.target.value)} /></label>
@@ -449,6 +461,73 @@ function App() {
         </form>
       </div>}
     </div>
+  );
+}
+
+function PublicEventPage({ slug }) {
+  const [event, setEvent] = useState(null);
+  const [categories, setCategories] = useState([]);
+  const [status, setStatus] = useState('loading');
+
+  useEffect(() => {
+    let active = true;
+    async function loadPublicEvent() {
+      setStatus('loading');
+      const { data: eventData, error: eventError } = await supabase
+        .from('events')
+        .select('id, name, slug, event_date, location, is_published')
+        .eq('slug', slug)
+        .eq('is_published', true)
+        .maybeSingle();
+      if (!active) return;
+      if (eventError || !eventData) {
+        setStatus('unavailable');
+        return;
+      }
+      const { data: categoryData, error: categoryError } = await supabase
+        .from('event_categories')
+        .select('id, name, distance, unit')
+        .eq('event_id', eventData.id)
+        .order('name');
+      if (!active) return;
+      if (categoryError) {
+        setStatus('error');
+        return;
+      }
+      setEvent(eventData);
+      setCategories(categoryData || []);
+      setStatus('ready');
+    }
+    loadPublicEvent();
+    return () => { active = false; };
+  }, [slug]);
+
+  return (
+    <main className="public-event-page">
+      <header className="public-event-nav">
+        <a className="public-brand" href="#overview"><span className="brand-mark">B</span><span>BIB Photo Finder<small>RACE EVENT INFORMATION</small></span></a>
+        <a href="#overview" className="public-organizer-link">Organizer sign in ↗</a>
+      </header>
+      {status === 'loading' && <section className="public-event-card"><p>Loading event information…</p></section>}
+      {status === 'unavailable' && <section className="public-event-card public-event-message"><div className="public-event-icon">◇</div><h1>Event not available</h1><p>This event may be unpublished, or the link may be incorrect.</p><a href="#overview">Back to home</a></section>}
+      {status === 'error' && <section className="public-event-card public-event-message"><h1>Unable to load event</h1><p>Please try again later.</p></section>}
+      {status === 'ready' && event && <>
+        <section className="public-event-hero">
+          <div className="eyebrow">OFFICIAL RACE EVENT</div>
+          <h1>{event.name}</h1>
+          <p>Event information and race categories</p>
+          <div className="public-event-meta">
+            <div><span>EVENT DATE</span><strong>{event.event_date ? new Date(event.event_date + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : 'To be announced'}</strong></div>
+            <div><span>LOCATION</span><strong>{event.location || 'To be announced'}</strong></div>
+          </div>
+        </section>
+        <section className="public-category-section">
+          <div className="eyebrow">RACE INFORMATION</div><h2>Race categories</h2>
+          {categories.length ? <div className="public-category-grid">{categories.map(category => <article className="public-category-card" key={category.id}><span className="public-category-mark">RUN</span><h3>{category.name}</h3><p>{category.distance ? category.distance + ' ' + (category.unit || '') : 'Distance details coming soon'}</p></article>)}</div> : <p className="public-no-categories">Race categories will be announced soon.</p>}
+        </section>
+        <footer className="public-event-footer">Powered by BIB Photo Finder</footer>
+      </>}
+    </main>
   );
 }
 
