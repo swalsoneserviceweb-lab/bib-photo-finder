@@ -157,3 +157,12 @@
 .ocr-result-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:20px 22px;color:#cbd7e5;font:13px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace}
 .bib-review-panel .import-error,.bib-review-panel .import-success{margin:0 22px 16px}
 @media(max-width:760px){.bib-review-controls{grid-template-columns:1fr}.ocr-photo-row{align-items:flex-start;flex-direction:column}.ocr-photo-row .primary-btn{width:100%}}
+
+
+/* BIB review actions and manual entry */
+.ocr-photo-actions,.bib-review-actions{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.manual-bib-entry{display:flex;align-items:end;gap:10px;flex-wrap:wrap;width:100%;padding:13px;background:#0d1929;border:1px solid #30445c;border-radius:9px}
+.manual-bib-entry .field{flex:1;min-width:180px;max-width:360px}
+.manual-bib-entry input,.bib-review-actions input{min-width:130px}
+.bib-review-actions .primary-btn,.bib-review-actions .outline-btn,.ocr-photo-actions .primary-btn,.ocr-photo-actions .outline-btn{white-space:nowrap}
+@media(max-width:760px){.ocr-photo-actions{width:100%;flex-direction:column;align-items:stretch}.ocr-photo-actions button{width:100%}.bib-review-actions{min-width:180px}.manual-bib-entry{align-items:stretch;flex-direction:column}.manual-bib-entry .field{max-width:none;width:100%}.manual-bib-entry button{width:100%}}
